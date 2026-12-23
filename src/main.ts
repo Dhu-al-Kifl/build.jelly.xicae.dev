@@ -214,6 +214,11 @@ interface JellyPet {
   rideTimer: number;
   dragged: boolean;
   lastPetTime: number;
+  act: 'none' | 'sneeze' | 'dance' | 'tumble' | 'dizzy';
+  actTimer: number;
+  actCooldown: number;
+  spinAngle: number;
+  surpriseTimer: number;
 }
 
 interface CartoonTreat {
@@ -451,7 +456,12 @@ function createPet(x: number, y: number, species?: PetSpecies, colorIdx?: number
     ridingId: null,
     rideTimer: 0,
     dragged: false,
-    lastPetTime: 0
+    lastPetTime: 0,
+    act: 'none',
+    actTimer: 0,
+    actCooldown: 120 + Math.floor(Math.random() * 240),
+    spinAngle: 0,
+    surpriseTimer: 0
   };
 }
 
@@ -746,11 +756,20 @@ function handlePointerUp() {
     const p = pets.find(pp => pp.id === pointer.grabbedPetId);
     if (p) {
       p.dragged = false;
-      p.vx = clamp(p.vx, -5.5, 5.5);
-      p.vy = clamp(p.vy, -5.5, 5.5);
-      p.squishVel = 0.35;
-      p.mood = 'happy';
-      p.moodTimer = 120;
+      p.vx = clamp(p.vx, -4.5, 4.5);
+      p.vy = clamp(p.vy, -4.5, 4.5);
+      p.squishVel = 0.28;
+      if (Math.hypot(p.vx, p.vy) > 1.8) {
+        p.act = 'tumble';
+        p.actTimer = 75;
+        p.surpriseTimer = 42;
+        p.mood = 'boop';
+        p.moodTimer = 75;
+        audio.playGiggle();
+      } else {
+        p.mood = 'happy';
+        p.moodTimer = 110;
+      }
     }
     pointer.grabbedPetId = null;
   }
@@ -1095,9 +1114,11 @@ function drawJellyPet(p: JellyPet, theme: HeliumTheme) {
 
   // Plump gentle breathing & tightly clamped squash/stretch (never distorted!)
   const sleepBreath = p.mood === 'sleepy' ? Math.sin(time * 1.4 + p.bobPhase) * 0.045 : 0;
+  const sneezePuff = p.act === 'sneeze' && p.actTimer > 18 ? (55 - p.actTimer) * 0.004 : 0;
+  const danceWiggle = p.act === 'dance' ? Math.sin(time * 16 + p.bobPhase) * 0.14 : 0;
   const bounceSquash = clamp(p.squish + sleepBreath + Math.sin(time * 2.2 + p.bobPhase) * 0.02, -0.14, 0.16);
-  const sx = 1 + bounceSquash;
-  const sy = 1 - bounceSquash * 0.82;
+  const sx = 1 + bounceSquash + sneezePuff;
+  const sy = 1 - bounceSquash * 0.82 + sneezePuff;
   const earWiggle = Math.sin(time * 2.8 + p.earPhase) * 0.08 + clamp(p.vy * 0.04, -0.16, 0.16);
 
   ctx.save();
@@ -1112,7 +1133,7 @@ function drawJellyPet(p: JellyPet, theme: HeliumTheme) {
   ctx.ellipse(0, r * 0.35, r * 1.25, r * 0.9, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.rotate(p.tilt);
+  ctx.rotate(p.tilt + p.spinAngle + danceWiggle);
   ctx.scale(sx, sy);
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
@@ -1663,6 +1684,43 @@ function drawJellyPet(p: JellyPet, theme: HeliumTheme) {
     ctx.stroke();
   }
 
+  // Orbiting cute vector dizzy stars after a somersault!
+  if (p.act === 'dizzy') {
+    ctx.save();
+    for (let i = 0; i < 3; i++) {
+      const a = time * 5.2 + (i * Math.PI * 2) / 3;
+      const dx = Math.cos(a) * r * 0.72;
+      const dy = -r * 1.12 + Math.sin(a) * r * 0.22;
+      ctx.fillStyle = i % 2 === 0 ? '#ffe066' : '#ff9ec8';
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 1.6;
+      drawStarPath(dx, dy, 5, r * 0.16, r * 0.08, time * 3);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Cute drawn vector surprise pill & dot emote (ZERO font text!)
+  if (p.surpriseTimer > 0 && p.mood !== 'sleepy') {
+    const pop = clamp(p.surpriseTimer / 18, 0, 1);
+    ctx.save();
+    ctx.translate(r * 0.78, -r * 1.16 - (1 - pop) * 4);
+    ctx.rotate(0.28);
+    ctx.globalAlpha = pop;
+    ctx.fillStyle = '#ff6b9d';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    drawRoundedRectPath(-r * 0.08, -r * 0.34, r * 0.16, r * 0.36, r * 0.08);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, r * 0.16, r * 0.085, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.restore();
 }
 
@@ -2163,6 +2221,98 @@ function updatePets() {
       p.blinkTimer = 95 + Math.floor(Math.random() * 190);
     }
 
+    if (p.surpriseTimer > 0) p.surpriseTimer--;
+
+    // Run funny & heartwarming autonomous living acts!
+    if (p.act !== 'none') {
+      p.actTimer--;
+      if (p.act === 'sneeze') {
+        p.mood = 'sleepy'; // tight cute squint while inhaling!
+        p.moodTimer = 10;
+        p.vx *= 0.9;
+        p.vy *= 0.9;
+        if (p.actTimer === 16) {
+          // ACHOO!! Pop out a giant shiny soap bubble + tiny recoil!
+          p.mood = 'boop';
+          p.moodTimer = 55;
+          p.blush = 1;
+          p.surpriseTimer = 28;
+          p.squishVel = -0.3;
+          p.vx -= p.facing * 1.15;
+          spawnBubble(p.x + p.facing * p.r * 0.85, p.y - p.r * 0.05, 19 + Math.random() * 10, p.facing * 1.4, -0.75);
+          spawnHeartBurst(p.x + p.facing * p.r * 0.7, p.y, 3);
+          audio.playSneeze();
+        }
+        if (p.actTimer <= 0) {
+          p.act = 'none';
+          p.mood = 'happy';
+          p.moodTimer = 85;
+          p.actCooldown = 260 + Math.floor(Math.random() * 340);
+        }
+      } else if (p.act === 'dance') {
+        p.mood = 'happy';
+        p.moodTimer = 20;
+        p.blush = 0.85;
+        if (p.actTimer % 24 === 0) {
+          p.vy -= 0.75;
+          spawnSpark(p.x + (Math.random() - 0.5) * p.r, p.y - p.r * 0.9, 'note', Math.random() < 0.5 ? '#ff7eb6' : '#a78bfa', (Math.random() - 0.5) * 0.6, -1.0, 8);
+        }
+        if (p.actTimer <= 0) {
+          p.act = 'none';
+          p.actCooldown = 300 + Math.floor(Math.random() * 360);
+        }
+      } else if (p.act === 'tumble') {
+        p.spinAngle += 0.17 * p.facing;
+        if (p.actTimer <= 0) {
+          p.spinAngle = 0;
+          p.act = 'dizzy';
+          p.actTimer = 78;
+          p.mood = 'boop';
+          p.moodTimer = 78;
+        }
+      } else if (p.act === 'dizzy') {
+        p.vx *= 0.92;
+        p.vy *= 0.92;
+        if (p.actTimer <= 0) {
+          p.act = 'none';
+          p.mood = 'happy';
+          p.moodTimer = 90;
+          p.actCooldown = 260 + Math.floor(Math.random() * 320);
+        }
+      }
+    } else {
+      // Smoothly return spin angle to upright
+      p.spinAngle *= 0.8;
+      p.actCooldown--;
+      if (p.actCooldown <= 0 && !p.dragged && p.ridingId === null && p.mood === 'chill') {
+        const roll = Math.random();
+        if (roll < 0.42) {
+          // Dramatic bubble sneeze!
+          p.act = 'sneeze';
+          p.actTimer = 55;
+        } else if (roll < 0.78) {
+          // Contagious happy wiggle dance (nearby friends join in!)
+          p.act = 'dance';
+          p.actTimer = 115;
+          audio.playGiggle();
+          for (const f of pets) {
+            if (f.id !== p.id && f.act === 'none' && f.mood !== 'sleepy' && Math.hypot(f.x - p.x, f.y - p.y) < Math.min(W, H) * 0.28) {
+              f.act = 'dance';
+              f.actTimer = 95;
+            }
+          }
+        } else {
+          // Clumsy accidental floating somersault!
+          p.act = 'tumble';
+          p.actTimer = 68;
+          p.surpriseTimer = 36;
+          p.mood = 'boop';
+          p.moodTimer = 68;
+          audio.playBloop(1.22);
+        }
+      }
+    }
+
     if (p.dragged) continue;
 
     // Piggyback ride! Stay perched gently on host's head
@@ -2172,8 +2322,8 @@ function updatePets() {
       if (!host || p.rideTimer <= 0 || host.dragged) {
         if (host) host.riderId = null;
         p.ridingId = null;
-        p.vy = -1.8;
-        p.squishVel = -0.3;
+        p.vy = -1.4;
+        p.squishVel = -0.18;
       } else {
         p.x = lerp(p.x, host.x, 0.28);
         p.y = lerp(p.y, host.y - host.r * 0.92 - p.r * 0.45, 0.28);
@@ -2186,9 +2336,9 @@ function updatePets() {
 
     // Occasionally blow a cute shiny helium soap bubble!
     p.bubbleTimer--;
-    if (p.bubbleTimer <= 0 && p.mood === 'chill') {
+    if (p.bubbleTimer <= 0 && p.mood === 'chill' && p.act === 'none') {
       p.bubbleTimer = 360 + Math.floor(Math.random() * 520);
-      p.squishVel = -0.24;
+      p.squishVel = -0.14;
       spawnBubble(p.x + p.facing * p.r * 0.65, p.y - p.r * 0.1, 10 + Math.random() * 10, p.facing * 0.6, -0.85);
     }
 
@@ -2198,7 +2348,7 @@ function updatePets() {
       if (p.mood === 'sleepy') {
         p.mood = 'chill';
         p.napTimer = 500 + Math.floor(Math.random() * 760);
-      } else if (p.mood === 'chill') {
+      } else if (p.mood === 'chill' && p.act === 'none') {
         p.mood = 'sleepy';
         p.napTimer = 220 + Math.floor(Math.random() * 240);
       } else {
@@ -2218,20 +2368,30 @@ function updatePets() {
       }
     }
 
-    if (targetTreat && p.mood !== 'sleepy') {
+    if (targetTreat && p.mood !== 'sleepy' && p.act === 'none') {
       const dx = targetTreat.x - p.x;
       const dy = targetTreat.y - p.y;
       const d = Math.hypot(dx, dy) || 1;
-      p.vx += (dx / d) * 0.085;
-      p.vy += (dy / d) * 0.085;
+      p.vx += (dx / d) * 0.075;
+      p.vy += (dy / d) * 0.075;
       if (d < p.r + targetTreat.r * 0.75) {
         targetTreat.eaten = true;
         p.mood = 'chomp';
-        p.moodTimer = 90;
+        p.moodTimer = 95;
         p.blush = 1;
-        p.squishVel = -0.42;
+        p.squishVel = -0.22;
         audio.playChomp();
         spawnHeartBurst(p.x, p.y - p.r * 0.5, 4);
+        // Share the snack joy with any friend right next to me!
+        for (const f of pets) {
+          if (f.id !== p.id && Math.hypot(f.x - p.x, f.y - p.y) < p.r * 3.1) {
+            f.mood = 'chomp';
+            f.moodTimer = 85;
+            f.blush = 1;
+            f.squishVel = -0.18;
+            spawnSpark((p.x + f.x) / 2, Math.min(p.y, f.y) - p.r * 0.8, 'heart', '#ff7eb6', 0, -1.0, 9.5);
+          }
+        }
       }
     } else if (isHolding) {
       // 2. Circle joyfully around the hold-to-gather starlight halo!

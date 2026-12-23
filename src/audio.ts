@@ -157,4 +157,42 @@ export class CalmAudio {
       osc.stop(now + 1.95);
     });
   }
+
+  playSneeze() {
+    if (!this.started || !this.ctx || !this.master) return;
+    const now = this.ctx.currentTime;
+    // Cute tiny high-pitched puff "pff-choo!"
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(760, now);
+    osc.frequency.exponentialRampToValueAtTime(290, now + 0.11);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.07, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+    osc.connect(g);
+    g.connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  playGiggle() {
+    if (!this.started || !this.ctx || !this.master) return;
+    const now = this.ctx.currentTime;
+    [523.25, 659.25, 783.99].forEach((f, i) => {
+      const t = now + i * 0.068;
+      const osc = this.ctx!.createOscillator();
+      const g = this.ctx!.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.18, t + 0.045);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.048, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
+      osc.connect(g);
+      g.connect(this.master!);
+      osc.start(t);
+      osc.stop(t + 0.12);
+    });
+  }
 }
