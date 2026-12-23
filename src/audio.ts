@@ -67,8 +67,28 @@ export class CalmAudio {
     }
     if (!this.started && this.ctx && this.master) {
       this.started = true;
-      this.master.gain.setTargetAtTime(0.46, this.ctx.currentTime, 0.25);
+      this.master.gain.setTargetAtTime(0.42, this.ctx.currentTime, 0.25);
       this.startGroove();
+    }
+  }
+
+  private muted = false;
+
+  toggleMute() {
+    if (!this.ctx || !this.master) return;
+    this.muted = !this.muted;
+    this.master.gain.setTargetAtTime(this.muted ? 0 : 0.42, this.ctx.currentTime, 0.08);
+  }
+
+  suspend() {
+    if (this.ctx && this.ctx.state === 'running') {
+      this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  resume() {
+    if (this.started && this.ctx && this.ctx.state === 'suspended' && !this.muted) {
+      this.ctx.resume().catch(() => {});
     }
   }
 
@@ -684,5 +704,31 @@ export class CalmAudio {
       osc.start(t);
       osc.stop(t + 0.18);
     });
+  }
+
+  playCombo(level = 1) {
+    if (!this.started || !this.ctx || !this.dryBus || !this.delaySend) return;
+    const now = this.ctx.currentTime;
+    const chord = CHORDS[this.bar % 4];
+    const idx = Math.min(chord.scale.length - 1, Math.max(0, level));
+    const freq = chord.scale[idx];
+    const osc = this.ctx.createOscillator();
+    const over = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    over.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+    over.frequency.setValueAtTime(freq * 1.5, now);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.17, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+    osc.connect(g);
+    over.connect(g);
+    g.connect(this.dryBus);
+    g.connect(this.delaySend);
+    osc.start(now);
+    over.start(now);
+    osc.stop(now + 0.36);
+    over.stop(now + 0.36);
   }
 }
