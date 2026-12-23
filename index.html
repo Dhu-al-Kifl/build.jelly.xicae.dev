@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Jelly — Living Fluid Sanctuary | xicae.dev</title>
+    <meta name="description" content="A calming, fullscreen living ocean world of fluid jellyfish, schooling fish, and gentle interactive ripples." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="canonical" href="https://jelly.xicae.dev/" />
+  </head>
+  <body>
+    <canvas id="ocean-canvas"></canvas>
+
+    <div id="sanctuary-prompt" class="prompt">
+      <div class="prompt-pill">
+        <span class="pulse-dot"></span>
+        <span>Tap anywhere to enter fullscreen sanctuary</span>
+      </div>
+    </div>
+
+    <div id="breath-guide" class="breath-guide hidden" aria-hidden="true">
+      <div class="breath-ring"></div>
+      <span id="breath-label">Inhale</span>
+    </div>
+
+    <div class="controls" id="controls-dock">
+      <button id="btn-sound" type="button" title="Toggle Ambient Ocean Sound">Sound: Off</button>
+      <button id="btn-breathe" type="button" title="Toggle Guided Breathing Ring">Breathe</button>
+      <button id="btn-palette" type="button" title="Switch Ocean Mood">Abyssal</button>
+      <button id="btn-fs" type="button" title="Toggle Native Fullscreen">Fullscreen</button>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
