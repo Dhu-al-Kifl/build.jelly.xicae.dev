@@ -308,6 +308,76 @@ interface ImpactBurst {
 }
 const impactBursts: ImpactBurst[] = [];
 
+// ============================================================
+// CARTOON EPISODE EVENTS (zero text, pure living cartoon magic!)
+// ============================================================
+type EventKind = 'none' | 'peekaboo' | 'trampoline' | 'conga' | 'bubble_ride';
+let activeEvent: EventKind = 'none';
+let nextEventTimer = 180; // first surprise arrives quickly (~3s!)
+let eventCursor = 0;
+
+interface GlassSmudge {
+  x: number;
+  y: number;
+  r: number;
+  life: number;
+}
+const smudges: GlassSmudge[] = [];
+
+// 1. Cute "Peek-a-Boo!" Giant Close-Up Jump-Scare
+const screenPeek = {
+  active: false,
+  side: 'bottom' as 'bottom' | 'left' | 'right',
+  species: 'kitty' as PetSpecies,
+  colorIdx: 0,
+  progress: 0, // 0..1 slide-in animation
+  timer: 0,
+  phase: 'in' as 'peek' | 'boop' | 'out',
+  x: 0,
+  y: 0,
+  r: 120,
+  boopSquish: 0,
+  boopSquishVel: 0,
+  smudged: false,
+  boopedByUser: false
+};
+
+// 2. Giant Wobbly Jelly Pudding Trampoline Dome
+const jellyDome = {
+  active: false,
+  x: 0,
+  y: 0,
+  rx: 130,
+  ry: 68,
+  timer: 0,
+  rise: 0, // 0..1 rising from bottom
+  wobble: 0,
+  wobbleVel: 0,
+  hue: 325
+};
+
+// 3. Synchronized Dancing Conga Train
+const conga = {
+  active: false,
+  ids: [] as number[],
+  timer: 0,
+  phase: 0,
+  dir: 1
+};
+
+// 4. Giant Soap Bubble Ride carrying a waving pet inside!
+const bubbleRide = {
+  active: false,
+  petId: null as number | null,
+  x: 0,
+  y: 0,
+  r: 72,
+  vx: 0,
+  vy: 0,
+  phase: 0,
+  timer: 0
+};
+
 const pointer = {
   x: W * 0.5,
   y: H * 0.5,
@@ -695,6 +765,42 @@ function handlePointerDown(x: number, y: number) {
   }
   if (tapStreak === 2) {
     triggerHeliumFiesta(x, y);
+    return;
+  }
+
+  // 1. Direct tap on the giant Peek-a-Boo jump-scare face: boop its nose back!
+  if (screenPeek.active && Math.hypot(x - screenPeek.x, y - screenPeek.y) < screenPeek.r * 1.15) {
+    screenPeek.boopSquishVel = -0.35;
+    screenPeek.boopedByUser = true;
+    smudges.push({ x, y, r: 22, life: 1 });
+    impactBursts.push({ x, y, r: 42, life: 1, color: '#ff85b8' });
+    spawnHeartBurst(x, y - 20, 7);
+    audio.playGiggle();
+    return;
+  }
+
+  // 2. Direct tap on the Giant Jelly Trampoline Dome: wild wobble + launch pets!
+  if (jellyDome.active && Math.hypot((x - jellyDome.x) / jellyDome.rx, (y - jellyDome.y) / jellyDome.ry) < 1.15) {
+    jellyDome.wobbleVel += 0.45;
+    impactBursts.push({ x, y: jellyDome.y - jellyDome.ry * 0.4, r: 44, life: 1, color: '#ffd166' });
+    audio.playBoing();
+    for (const p of pets) {
+      if (Math.hypot(p.x - jellyDome.x, p.y - jellyDome.y) < jellyDome.rx * 1.7) {
+        p.vy = -4.2 - Math.random() * 1.2;
+        p.vx += (p.x - jellyDome.x) * 0.025;
+        p.act = 'tumble';
+        p.actTimer = 64;
+        p.surpriseTimer = 30;
+        p.squishVel = -0.28;
+        spawnHeartBurst(p.x, p.y - p.r * 0.6, 3);
+      }
+    }
+    return;
+  }
+
+  // 3. Direct tap on the Giant Bubble Ride: POP into confetti & giggles!
+  if (bubbleRide.active && Math.hypot(x - bubbleRide.x, y - bubbleRide.y) < bubbleRide.r + 16) {
+    popGiantRideBubble();
     return;
   }
 
@@ -2864,6 +2970,424 @@ function updatePets() {
   }
 }
 
+// ============================================================
+// CARTOON EPISODE EVENTS DIRECTOR & RENDERERS
+// ============================================================
+
+function popGiantRideBubble() {
+  if (!bubbleRide.active) return;
+  const rider = pets.find(p => p.id === bubbleRide.petId);
+  if (rider) {
+    rider.mood = 'happy';
+    rider.moodTimer = 140;
+    rider.surpriseTimer = 36;
+    rider.vy = -1.6;
+    rider.squishVel = -0.3;
+  }
+  ripples.push({ x: bubbleRide.x, y: bubbleRide.y, r: bubbleRide.r * 0.6, maxR: bubbleRide.r * 2.8, alpha: 0.9, rainbow: true });
+  impactBursts.push({ x: bubbleRide.x, y: bubbleRide.y, r: bubbleRide.r * 1.15, life: 1, color: '#ffffff' });
+  spawnHeartBurst(bubbleRide.x, bubbleRide.y, 10);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    spawnSpark(bubbleRide.x + Math.cos(a) * bubbleRide.r * 0.7, bubbleRide.y + Math.sin(a) * bubbleRide.r * 0.7, 'star', `hsl(${i * 45}, 95%, 80%)`, Math.cos(a) * 2.2, Math.sin(a) * 2.2 - 0.8, 7);
+  }
+  audio.playPop(0.85);
+  audio.playGiggle();
+  bubbleRide.active = false;
+  bubbleRide.petId = null;
+  activeEvent = 'none';
+  nextEventTimer = 460 + Math.floor(Math.random() * 260);
+}
+
+function startCartoonEvent(forced?: EventKind) {
+  const order: EventKind[] = ['peekaboo', 'trampoline', 'conga', 'bubble_ride'];
+  const kind = forced ?? order[eventCursor++ % order.length];
+  activeEvent = kind;
+
+  if (kind === 'peekaboo') {
+    const sides: ('bottom' | 'left' | 'right')[] = ['bottom', 'left', 'right'];
+    const side = sides[Math.floor(Math.random() * sides.length)];
+    const spPool: PetSpecies[] = ['kitty', 'bunny', 'bear', 'duck', 'sheep', 'axolotl'];
+    screenPeek.active = true;
+    screenPeek.side = side;
+    screenPeek.species = spPool[Math.floor(Math.random() * spPool.length)];
+    screenPeek.colorIdx = Math.floor(Math.random() * 7);
+    screenPeek.progress = 0;
+    screenPeek.timer = 175;
+    screenPeek.phase = 'peek';
+    screenPeek.r = clamp(Math.min(W, H) * (isMobile() ? 0.25 : 0.22), 92, 175);
+    screenPeek.boopSquish = 0;
+    screenPeek.boopSquishVel = 0;
+    screenPeek.smudged = false;
+    screenPeek.boopedByUser = false;
+    audio.playWhistle();
+  } else if (kind === 'trampoline') {
+    jellyDome.active = true;
+    jellyDome.x = W * 0.5;
+    jellyDome.rx = clamp(W * (isMobile() ? 0.34 : 0.16), 115, 200);
+    jellyDome.ry = jellyDome.rx * 0.52;
+    jellyDome.y = H - jellyDome.ry * 0.9;
+    jellyDome.rise = 0;
+    jellyDome.timer = 520;
+    jellyDome.wobble = 0;
+    jellyDome.wobbleVel = 0.22;
+    jellyDome.hue = [330, 275, 195, 35][Math.floor(Math.random() * 4)];
+    audio.playBoing();
+    for (const p of pets) {
+      if (p.mood !== 'sleepy') {
+        p.surpriseTimer = 26;
+        p.mood = 'happy';
+        p.moodTimer = 110;
+      }
+    }
+  } else if (kind === 'conga') {
+    const candidates = pets.filter(p => !p.dragged && p.ridingId === null && p.mood !== 'sleepy');
+    const count = Math.min(candidates.length, isMobile() ? 4 : 5);
+    if (count < 2) {
+      activeEvent = 'none';
+      nextEventTimer = 200;
+      return;
+    }
+    conga.active = true;
+    conga.ids = candidates.slice(0, count).map(p => p.id);
+    conga.timer = 440;
+    conga.phase = 0;
+    conga.dir = Math.random() < 0.5 ? 1 : -1;
+    audio.playWhistle();
+  } else if (kind === 'bubble_ride') {
+    const rider = pets.find(p => !p.dragged && p.ridingId === null);
+    if (!rider) {
+      activeEvent = 'none';
+      nextEventTimer = 200;
+      return;
+    }
+    bubbleRide.active = true;
+    bubbleRide.petId = rider.id;
+    bubbleRide.r = rider.r * 1.95;
+    bubbleRide.x = W * (0.25 + Math.random() * 0.5);
+    bubbleRide.y = H + bubbleRide.r;
+    bubbleRide.vx = (Math.random() < 0.5 ? 1 : -1) * 0.65;
+    bubbleRide.vy = -0.68;
+    bubbleRide.phase = 0;
+    bubbleRide.timer = 520;
+    rider.mood = 'happy';
+    rider.moodTimer = 200;
+    audio.playChime(0.4);
+  }
+}
+
+function updateCartoonEvents() {
+  if (activeEvent === 'none') {
+    nextEventTimer--;
+    if (nextEventTimer <= 0) {
+      startCartoonEvent();
+    }
+  }
+
+  // 1. Update Peek-a-Boo Jump-Scare
+  if (screenPeek.active) {
+    screenPeek.timer--;
+    screenPeek.boopSquishVel += -screenPeek.boopSquish * 0.16;
+    screenPeek.boopSquishVel *= 0.78;
+    screenPeek.boopSquish = clamp(screenPeek.boopSquish + screenPeek.boopSquishVel, -0.18, 0.18);
+
+    if (screenPeek.phase === 'peek') {
+      screenPeek.progress = lerp(screenPeek.progress, 0.42, 0.08);
+      if (screenPeek.timer < 128) {
+        // Surprise BOOP right against the glass!!
+        screenPeek.phase = 'boop';
+        screenPeek.boopSquishVel = -0.34;
+        audio.playPeekaboo();
+        // Little background friends get hilariously startled!
+        for (const p of pets) {
+          if (p.mood !== 'sleepy') {
+            p.surpriseTimer = 38;
+            p.mood = 'boop';
+            p.moodTimer = 46;
+            p.squishVel = -0.2;
+          }
+        }
+      }
+    } else if (screenPeek.phase === 'boop') {
+      screenPeek.progress = lerp(screenPeek.progress, 1.0, 0.26);
+      if (!screenPeek.smudged && screenPeek.progress > 0.85) {
+        screenPeek.smudged = true;
+        smudges.push({ x: screenPeek.x, y: screenPeek.y + screenPeek.r * 0.08, r: screenPeek.r * 0.28, life: 1 });
+        impactBursts.push({ x: screenPeek.x, y: screenPeek.y, r: screenPeek.r * 0.95, life: 1, color: '#ff9ec8' });
+        spawnHeartBurst(screenPeek.x, screenPeek.y - screenPeek.r * 0.55, 6);
+      }
+      if (screenPeek.timer < 38) {
+        screenPeek.phase = 'out';
+      }
+    } else {
+      screenPeek.progress = lerp(screenPeek.progress, 0, 0.14);
+      if (screenPeek.timer <= 0 || screenPeek.progress < 0.03) {
+        screenPeek.active = false;
+        activeEvent = 'none';
+        nextEventTimer = 260 + Math.floor(Math.random() * 140);
+      }
+    }
+
+    const r = screenPeek.r;
+    if (screenPeek.side === 'bottom') {
+      screenPeek.x = W * 0.5;
+      screenPeek.y = lerp(H + r * 1.35, H - r * 0.9, screenPeek.progress);
+    } else if (screenPeek.side === 'left') {
+      screenPeek.x = lerp(-r * 1.35, r * 0.72, screenPeek.progress);
+      screenPeek.y = H * 0.52;
+    } else {
+      screenPeek.x = lerp(W + r * 1.35, W - r * 0.72, screenPeek.progress);
+      screenPeek.y = H * 0.52;
+    }
+  }
+
+  // 2. Update Giant Jelly Trampoline Dome
+  if (jellyDome.active) {
+    jellyDome.timer--;
+    const targetRise = jellyDome.timer < 55 ? 0 : 1;
+    jellyDome.rise = lerp(jellyDome.rise, targetRise, 0.08);
+    jellyDome.wobbleVel += -jellyDome.wobble * 0.15;
+    jellyDome.wobbleVel *= 0.84;
+    jellyDome.wobble = clamp(jellyDome.wobble + jellyDome.wobbleVel, -0.22, 0.22);
+    jellyDome.y = H - jellyDome.ry * 0.78 * jellyDome.rise + (1 - jellyDome.rise) * jellyDome.ry * 1.4;
+
+    // Guide nearby pets to gleefully leap & bounce off the giant jelly!
+    if (jellyDome.rise > 0.7) {
+      for (const p of pets) {
+        if (p.dragged || p.ridingId !== null || p.mood === 'sleepy') continue;
+        const dx = jellyDome.x - p.x;
+        const topY = jellyDome.y - jellyDome.ry * 0.92;
+        if (Math.abs(dx) < jellyDome.rx * 1.65) {
+          p.vx += dx * 0.0022;
+          p.vy += 0.045; // playful gravity toward trampoline!
+          if (Math.abs(dx) < jellyDome.rx * 0.95 && p.y + p.r > topY && p.y < jellyDome.y + 10 && p.vy > 0) {
+            p.y = topY - p.r;
+            p.vy = -4.2 - Math.random() * 1.4;
+            p.vx += (Math.random() - 0.5) * 1.6;
+            p.squishVel = -0.32;
+            p.mood = 'happy';
+            p.moodTimer = 90;
+            jellyDome.wobbleVel += 0.26;
+            impactBursts.push({ x: p.x, y: topY, r: p.r * 0.85, life: 0.9, color: '#ffffff' });
+            spawnSpark(p.x, topY - 12, 'heart', '#ff85b8', (Math.random() - 0.5) * 0.8, -1.4, 8);
+            if (Math.random() < 0.7) audio.playBoing();
+          }
+        }
+      }
+    }
+
+    if (jellyDome.timer <= 0) {
+      jellyDome.active = false;
+      activeEvent = 'none';
+      nextEventTimer = 260 + Math.floor(Math.random() * 140);
+    }
+  }
+
+  // 3. Update Dancing Conga Train!
+  if (conga.active) {
+    conga.timer--;
+    conga.phase += 0.045 + liveBeat.beatPulse * 0.015;
+    const headX = W * 0.5 + Math.sin(conga.phase * 0.55) * W * 0.34 * conga.dir;
+    const headY = H * 0.5 + Math.sin(conga.phase * 1.1) * H * 0.2;
+    conga.ids.forEach((id, i) => {
+      const p = pets.find(pp => pp.id === id);
+      if (!p || p.dragged) return;
+      const lag = i * 0.34;
+      const tx = W * 0.5 + Math.sin((conga.phase - lag) * 0.55) * W * 0.34 * conga.dir;
+      const ty = H * 0.5 + Math.sin((conga.phase - lag) * 1.1) * H * 0.2;
+      p.x = lerp(p.x, tx, 0.14);
+      p.y = lerp(p.y, ty, 0.14);
+      p.facing = Math.cos((conga.phase - lag) * 0.55) * conga.dir >= 0 ? 1 : -1;
+      p.mood = 'happy';
+      p.moodTimer = 25;
+      p.blush = 0.85;
+      if (i === 0 && Math.random() < 0.06) {
+        spawnSpark(headX, headY - p.r * 0.9, 'note', '#ff7eb6', (Math.random() - 0.5) * 0.7, -1.2, 8.5);
+      }
+    });
+    if (conga.timer <= 0) {
+      conga.active = false;
+      activeEvent = 'none';
+      nextEventTimer = 260 + Math.floor(Math.random() * 140);
+    }
+  }
+
+  // 4. Update Giant Soap Bubble Ride!
+  if (bubbleRide.active) {
+    bubbleRide.timer--;
+    bubbleRide.phase += 0.035;
+    bubbleRide.x += bubbleRide.vx + Math.sin(bubbleRide.phase) * 0.35;
+    bubbleRide.y += bubbleRide.vy;
+    if (bubbleRide.x < bubbleRide.r + 30) bubbleRide.vx = Math.abs(bubbleRide.vx);
+    if (bubbleRide.x > W - bubbleRide.r - 30) bubbleRide.vx = -Math.abs(bubbleRide.vx);
+
+    const rider = pets.find(p => p.id === bubbleRide.petId);
+    if (rider && !rider.dragged) {
+      rider.x = lerp(rider.x, bubbleRide.x, 0.28);
+      rider.y = lerp(rider.y, bubbleRide.y + 4, 0.28);
+      rider.mood = 'happy';
+      rider.moodTimer = 25;
+      rider.blush = 0.9;
+    }
+
+    if (bubbleRide.y < bubbleRide.r + 20 || bubbleRide.timer <= 0) {
+      popGiantRideBubble();
+    }
+  }
+
+  // Fade translucent glass nose-boop smudges softly
+  for (let i = smudges.length - 1; i >= 0; i--) {
+    smudges[i].life -= 0.008;
+    if (smudges[i].life <= 0) smudges.splice(i, 1);
+  }
+}
+
+function drawJellyDome() {
+  if (!jellyDome.active) return;
+  const rx = jellyDome.rx * (1 + jellyDome.wobble + liveBeat.beatPulse * 0.04);
+  const ry = jellyDome.ry * (1 - jellyDome.wobble * 0.9 + liveBeat.beatPulse * 0.03);
+  const x = jellyDome.x;
+  const y = jellyDome.y;
+
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Soft pillow shadow
+  ctx.fillStyle = 'rgba(130, 80, 155, 0.14)';
+  ctx.beginPath();
+  ctx.ellipse(0, ry * 0.35, rx * 1.05, ry * 0.28, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Translucent glossy giant pudding jelly dome!
+  const jg = ctx.createRadialGradient(-rx * 0.28, -ry * 0.65, rx * 0.08, 0, -ry * 0.15, rx * 1.15);
+  jg.addColorStop(0, 'rgba(255, 255, 255, 0.85)');
+  jg.addColorStop(0.32, `hsla(${jellyDome.hue}, 96%, 80%, 0.78)`);
+  jg.addColorStop(0.85, `hsla(${(jellyDome.hue + 20) % 360}, 92%, 68%, 0.84)`);
+  jg.addColorStop(1, `hsla(${(jellyDome.hue + 35) % 360}, 85%, 60%, 0.9)`);
+  ctx.fillStyle = jg;
+  ctx.strokeStyle = currentTheme().outline;
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(-rx, ry * 0.28);
+  ctx.bezierCurveTo(-rx * 1.02, -ry * 1.08, rx * 1.02, -ry * 1.08, rx, ry * 0.28);
+  ctx.quadraticCurveTo(0, ry * 0.48, -rx, ry * 0.28);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Cream whipped topping ridge at the base
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+  for (let i = -3; i <= 3; i++) {
+    ctx.beginPath();
+    ctx.arc(i * rx * 0.25, ry * 0.26, ry * 0.18, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Big glossy jelly window highlight!
+  drawGlossHighlight(-rx * 0.36, -ry * 0.44, rx * 0.26, ry * 0.16, -0.35, 0.78);
+  drawGlossHighlight(-rx * 0.1, -ry * 0.62, rx * 0.08, ry * 0.06, -0.2, 0.85);
+  // Happy cute tiny face on the giant jelly trampoline too!!
+  drawBlush(-rx * 0.36, -ry * 0.02, rx * 0.12, 0.5);
+  drawBlush(rx * 0.36, -ry * 0.02, rx * 0.12, 0.5);
+  drawCartoonEyes(Math.abs(jellyDome.wobble) > 0.06 ? 'happy' : 'chill', 0, rx * 0.22, -ry * 0.16, rx * 0.085, currentTheme().outline, currentTheme().iris);
+  drawCuteMouth('happy', 0, -ry * 0.02, rx * 0.5, currentTheme().outline, false);
+
+  ctx.restore();
+}
+
+function drawBubbleRideOverlay() {
+  if (!bubbleRide.active) return;
+  const r = bubbleRide.r * (1 + Math.sin(bubbleRide.phase * 2) * 0.03 + liveBeat.beatPulse * 0.025);
+  ctx.save();
+  ctx.translate(bubbleRide.x, bubbleRide.y);
+  const bg = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r);
+  bg.addColorStop(0, 'rgba(255,255,255,0.45)');
+  bg.addColorStop(0.65, `hsla(${(time * 36) % 360}, 95%, 86%, 0.16)`);
+  bg.addColorStop(1, `hsla(${(time * 36 + 120) % 360}, 96%, 80%, 0.55)`);
+  ctx.fillStyle = bg;
+  ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  // Crisp glass crescent reflection
+  ctx.strokeStyle = 'rgba(255,255,255,0.88)';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.78, Math.PI * 1.12, Math.PI * 1.42);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawSmudges() {
+  for (const s of smudges) {
+    ctx.save();
+    ctx.globalAlpha = s.life * 0.34;
+    const g = ctx.createRadialGradient(s.x, s.y, s.r * 0.15, s.x, s.y, s.r);
+    g.addColorStop(0, 'rgba(255,255,255,0.9)');
+    g.addColorStop(0.65, 'rgba(240,235,255,0.45)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawScreenPeek(theme: HeliumTheme) {
+  if (!screenPeek.active) return;
+  const dummy: JellyPet = {
+    id: -1,
+    species: screenPeek.species,
+    accessory: screenPeek.species === 'bunny' ? 'bow' : screenPeek.species === 'sheep' ? 'star' : 'none',
+    x: screenPeek.x,
+    y: screenPeek.y,
+    vx: 0,
+    vy: 0,
+    r: screenPeek.r,
+    colorIdx: screenPeek.colorIdx,
+    squish: screenPeek.boopSquish + (screenPeek.phase === 'boop' ? 0.08 : 0),
+    squishVel: 0,
+    tilt: screenPeek.side === 'left' ? 0.35 : screenPeek.side === 'right' ? -0.35 : Math.sin(time * 5) * 0.07,
+    tiltVel: 0,
+    bobPhase: 0,
+    earPhase: 0,
+    mood: screenPeek.boopedByUser ? 'happy' : screenPeek.phase === 'peek' ? 'chill' : 'boop',
+    moodTimer: 100,
+    blush: 1,
+    blinkTimer: 99,
+    playTargetId: null,
+    playTimer: 0,
+    napTimer: 999,
+    bubbleTimer: 999,
+    facing: screenPeek.side === 'right' ? -1 : 1,
+    riderId: null,
+    ridingId: null,
+    rideTimer: 0,
+    dragged: false,
+    lastPetTime: 0,
+    act: 'none',
+    actTimer: 0,
+    actCooldown: 999,
+    spinAngle: 0,
+    surpriseTimer: screenPeek.phase === 'boop' && !screenPeek.boopedByUser ? 24 : 0,
+    strokePhase: time * 4,
+    playMode: 'wander',
+    circleAngle: 0,
+    circleX: 0,
+    circleY: 0,
+    targetBubbleId: null,
+    chewTimer: 0,
+    tagCooldown: 0,
+    hitstop: 0,
+    hopHeight: 0
+  };
+  drawJellyPet(dummy, theme);
+}
+
 // Main animation loop
 function animate() {
   time += 0.016;
@@ -2875,9 +3399,11 @@ function animate() {
   drawBackground();
   drawPetals();
   drawBubbles();
+  drawJellyDome();
   drawTreats(currentTheme());
 
   updatePets();
+  updateCartoonEvents();
 
   // Draw host pets first, riders on top so piggyback looks crystal clear!
   const sorted = [...pets].sort((a, b) => {
@@ -2891,6 +3417,9 @@ function animate() {
     drawJellyPet(p, theme);
   }
 
+  drawBubbleRideOverlay();
+  drawSmudges();
+  drawScreenPeek(theme);
   drawSparksAndRipples();
 
   requestAnimationFrame(animate);

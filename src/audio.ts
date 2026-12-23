@@ -614,4 +614,75 @@ export class CalmAudio {
       osc.stop(t + 0.13);
     });
   }
+
+  playPeekaboo() {
+    if (!this.started || !this.ctx || !this.dryBus || !this.delaySend) return;
+    const now = this.ctx.currentTime;
+    const chord = CHORDS[this.bar % 4];
+    // Hilarious rising comic "BWOOP!" peek-a-boo surprise chord
+    const f0 = chord.scale[1];
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(f0 * 0.55, now);
+    osc.frequency.exponentialRampToValueAtTime(f0 * 1.9, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(f0 * 1.5, now + 0.22);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.18, now + 0.014);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+    osc.connect(g);
+    g.connect(this.dryBus);
+    g.connect(this.delaySend);
+    osc.start(now);
+    osc.stop(now + 0.36);
+  }
+
+  playBoing() {
+    if (!this.started || !this.ctx || !this.dryBus) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const lfo = this.ctx.createOscillator();
+    const lfoGain = this.ctx.createGain();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(160, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.28);
+    // Rubbery jelly trampoline vibrato wobble!
+    lfo.frequency.value = 18;
+    lfoGain.gain.value = 45;
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.18, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
+    osc.connect(g);
+    g.connect(this.dryBus);
+    lfo.start(now);
+    osc.start(now);
+    lfo.stop(now + 0.4);
+    osc.stop(now + 0.4);
+  }
+
+  playWhistle() {
+    if (!this.started || !this.ctx || !this.dryBus || !this.delaySend) return;
+    const now = this.ctx.currentTime;
+    const chord = CHORDS[this.bar % 4];
+    [4, 6].forEach((idx, i) => {
+      const t = now + i * 0.11;
+      const osc = this.ctx!.createOscillator();
+      const g = this.ctx!.createGain();
+      osc.type = 'sine';
+      const f = chord.scale[idx];
+      osc.frequency.setValueAtTime(f * 0.92, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.15, t + 0.09);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.1, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+      osc.connect(g);
+      g.connect(this.dryBus!);
+      g.connect(this.delaySend!);
+      osc.start(t);
+      osc.stop(t + 0.18);
+    });
+  }
 }
