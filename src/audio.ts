@@ -1,28 +1,25 @@
 /**
- * Gentle procedural WebAudio engine:
- * - Soft filtered ocean tide bed
- * - Pentatonic glass/kalimba chimes on ripples & petting
- * - Cute pitched water-drop "bloop" on bubble pops & squishes
+ * Procedural calming WebAudio engine (starts automatically on first touch/click)
+ * - Soft ocean tide bed
+ * - Pentatonic kalimba/glass chimes
+ * - Cute water-drop bloops & double-tap shimmer chord
  */
 export class CalmAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
-  private enabled = false;
+  private started = false;
 
-  toggle(): boolean {
-    if (!this.ctx) this.init();
-    this.enabled = !this.enabled;
-    if (this.ctx && this.master) {
-      if (this.enabled && this.ctx.state === 'suspended') {
-        this.ctx.resume().catch(() => {});
-      }
-      this.master.gain.setTargetAtTime(this.enabled ? 0.24 : 0, this.ctx.currentTime, 0.5);
+  unlock() {
+    if (!this.ctx) {
+      this.init();
     }
-    return this.enabled;
-  }
-
-  isEnabled(): boolean {
-    return this.enabled;
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    if (!this.started && this.ctx && this.master) {
+      this.started = true;
+      this.master.gain.setTargetAtTime(0.24, this.ctx.currentTime, 0.8);
+    }
   }
 
   private init() {
@@ -42,7 +39,7 @@ export class CalmAudio {
       b0 = 0.99765 * b0 + white * 0.099046;
       b1 = 0.96300 * b1 + white * 0.2965164;
       b2 = 0.57000 * b2 + white * 1.0526913;
-      data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.055;
+      data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.05;
     }
 
     const noise = this.ctx.createBufferSource();
@@ -51,12 +48,12 @@ export class CalmAudio {
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = 240;
+    filter.frequency.value = 230;
 
     const lfo = this.ctx.createOscillator();
-    lfo.frequency.value = 0.08;
+    lfo.frequency.value = 0.075;
     const lfoGain = this.ctx.createGain();
-    lfoGain.gain.value = 100;
+    lfoGain.gain.value = 95;
     lfo.connect(lfoGain);
     lfoGain.connect(filter.frequency);
 
@@ -67,7 +64,7 @@ export class CalmAudio {
   }
 
   playRippleChime(normalizedY = 0.5) {
-    if (!this.enabled || !this.ctx || !this.master) return;
+    if (!this.started || !this.ctx || !this.master) return;
     const scale = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25];
     const idx = Math.min(scale.length - 1, Math.max(0, Math.floor((1 - normalizedY) * scale.length)));
     const freq = scale[idx];
@@ -78,32 +75,51 @@ export class CalmAudio {
     osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
 
     gain.gain.setValueAtTime(0.0001, this.ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.08, this.ctx.currentTime + 0.05);
-    gain.gain.exponentialRampToValueAtTime(0.0001, this.ctx.currentTime + 2.2);
+    gain.gain.exponentialRampToValueAtTime(0.075, this.ctx.currentTime + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.0001, this.ctx.currentTime + 2.1);
 
     osc.connect(gain);
     gain.connect(this.master);
     osc.start();
-    osc.stop(this.ctx.currentTime + 2.3);
+    osc.stop(this.ctx.currentTime + 2.2);
   }
 
   playBloop(pitch = 1) {
-    if (!this.enabled || !this.ctx || !this.master) return;
+    if (!this.started || !this.ctx || !this.master) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sine';
-    const base = 320 * pitch;
+    const base = 310 * pitch;
     osc.frequency.setValueAtTime(base, now);
-    osc.frequency.exponentialRampToValueAtTime(base * 1.9, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.95, now + 0.09);
 
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.1, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.095, now + 0.014);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
 
     osc.connect(gain);
     gain.connect(this.master);
     osc.start(now);
-    osc.stop(now + 0.16);
+    osc.stop(now + 0.15);
+  }
+
+  playBloomChord() {
+    if (!this.started || !this.ctx || !this.master) return;
+    const notes = [261.63, 329.63, 392.0, 523.25];
+    notes.forEach((freq, i) => {
+      const now = this.ctx!.currentTime + i * 0.055;
+      const osc = this.ctx!.createOscillator();
+      const gain = this.ctx!.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.05, now + 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 2.4);
+      osc.connect(gain);
+      gain.connect(this.master!);
+      osc.start(now);
+      osc.stop(now + 2.5);
+    });
   }
 }

@@ -2,7 +2,6 @@ import './style.css';
 import { CalmAudio } from './audio';
 
 interface Palette {
-  name: string;
   bgTop: string;
   bgBottom: string;
   jellyColors: [number, number, number][];
@@ -12,61 +11,57 @@ interface Palette {
 
 const PALETTES: Palette[] = [
   {
-    name: 'Abyssal',
     bgTop: '#02040c',
-    bgBottom: '#041226',
+    bgBottom: '#05152e',
     jellyColors: [
       [103, 232, 249],
       [167, 139, 250],
       [244, 114, 182],
       [110, 231, 183]
     ],
-    fishColor: 'rgba(165, 243, 252, 0.72)',
+    fishColor: 'rgba(165, 243, 252, 0.78)',
     rippleColor: '103, 232, 249'
   },
   {
-    name: 'Moonlit Jade',
-    bgTop: '#010707',
-    bgBottom: '#041f1c',
+    bgTop: '#010808',
+    bgBottom: '#04221f',
     jellyColors: [
       [52, 211, 153],
       [94, 234, 212],
       [167, 243, 208],
       [103, 232, 249]
     ],
-    fishColor: 'rgba(167, 243, 208, 0.72)',
+    fishColor: 'rgba(167, 243, 208, 0.78)',
     rippleColor: '52, 211, 153'
   },
   {
-    name: 'Cotton Candy',
-    bgTop: '#07030d',
-    bgBottom: '#1a0a24',
+    bgTop: '#07030f',
+    bgBottom: '#1c0b29',
     jellyColors: [
       [244, 114, 182],
       [192, 132, 252],
       [125, 211, 252],
       [253, 186, 116]
     ],
-    fishColor: 'rgba(251, 207, 232, 0.75)',
+    fishColor: 'rgba(251, 207, 232, 0.8)',
     rippleColor: '244, 114, 182'
   },
   {
-    name: 'Warm Twilight',
-    bgTop: '#070307',
-    bgBottom: '#1b0d14',
+    bgTop: '#070308',
+    bgBottom: '#1f0e16',
     jellyColors: [
       [251, 146, 60],
       [244, 114, 182],
       [253, 224, 71],
       [192, 132, 252]
     ],
-    fishColor: 'rgba(253, 186, 116, 0.72)',
+    fishColor: 'rgba(253, 186, 116, 0.78)',
     rippleColor: '251, 146, 60'
   }
 ];
 
 type JellyMood = 'chill' | 'happy' | 'boop';
-type JellyVariant = 'mochi' | 'crown' | 'noodle' | 'cat';
+type JellyVariant = 'mochi' | 'cat' | 'crown' | 'noodle' | 'alien' | 'shroom';
 
 interface TentacleNode {
   x: number;
@@ -105,7 +100,16 @@ interface DumboBlob {
   flapPhase: number;
   puff: number;
   colorIdx: number;
-  happyTimer: number;
+}
+
+interface MantaRay {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  wingPhase: number;
+  colorIdx: number;
 }
 
 interface NoodleEel {
@@ -138,10 +142,12 @@ interface Ripple {
   x: number;
   y: number;
   r: number;
+  maxR: number;
   alpha: number;
+  thick?: boolean;
 }
 
-interface HeartSpark {
+interface Spark {
   x: number;
   y: number;
   vx: number;
@@ -153,13 +159,13 @@ interface HeartSpark {
 
 const canvas = document.getElementById('ocean-canvas') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
-const promptEl = document.getElementById('sanctuary-prompt')!;
 const audio = new CalmAudio();
 
-let W = window.innerWidth;
-let H = window.innerHeight;
+let W = Math.max(window.innerWidth, document.documentElement.clientWidth || 0);
+let H = Math.max(window.innerHeight, document.documentElement.clientHeight || 0);
 let dpr = Math.min(2, window.devicePixelRatio || 1);
-let paletteIdx = 0;
+let paletteIdx = Math.floor(Math.random() * PALETTES.length);
+let lastTapTime = 0;
 
 const pointer = {
   x: W * 0.5,
@@ -174,17 +180,19 @@ const pointer = {
 };
 
 function resize() {
-  W = window.innerWidth;
-  H = window.innerHeight;
+  const rect = canvas.getBoundingClientRect();
+  W = Math.max(window.innerWidth, rect.width || 0);
+  H = Math.max(window.innerHeight, rect.height || 0);
   dpr = Math.min(2, window.devicePixelRatio || 1);
   canvas.width = Math.floor(W * dpr);
   canvas.height = Math.floor(H * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 window.addEventListener('resize', resize);
+window.addEventListener('fullscreenchange', () => setTimeout(resize, 60));
 resize();
 
-const VARIANTS: JellyVariant[] = ['mochi', 'cat', 'crown', 'noodle'];
+const VARIANTS: JellyVariant[] = ['mochi', 'cat', 'crown', 'noodle', 'alien', 'shroom'];
 
 function createJellyfish(x: number, y: number, radius: number, colorIdx: number, variant?: JellyVariant): Jellyfish {
   const chosen = variant || VARIANTS[Math.floor(Math.random() * VARIANTS.length)];
@@ -221,133 +229,172 @@ function createJellyfish(x: number, y: number, radius: number, colorIdx: number,
   };
 }
 
-const jellies: Jellyfish[] = Array.from({ length: 8 }, (_, i) =>
+const jellies: Jellyfish[] = Array.from({ length: 9 }, (_, i) =>
   createJellyfish(
     Math.random() * W,
     Math.random() * H,
-    24 + (i % 4) * 9 + Math.random() * 5,
+    24 + (i % 4) * 9 + Math.random() * 6,
     i % 4,
     VARIANTS[i % VARIANTS.length]
   )
 );
 
-const dumbos: DumboBlob[] = Array.from({ length: 4 }, (_, i) => ({
-  x: (W * (i + 1)) / 5,
-  y: H * (0.3 + Math.random() * 0.45),
-  vx: (Math.random() - 0.5) * 0.6,
+const dumbos: DumboBlob[] = Array.from({ length: 5 }, (_, i) => ({
+  x: (W * (i + 1)) / 6,
+  y: H * (0.25 + Math.random() * 0.5),
+  vx: (Math.random() - 0.5) * 0.65,
   vy: (Math.random() - 0.5) * 0.4,
-  r: 16 + Math.random() * 6,
+  r: 15 + Math.random() * 7,
   flapPhase: Math.random() * Math.PI * 2,
   puff: 0,
-  colorIdx: (i + 1) % 4,
-  happyTimer: 0
+  colorIdx: i % 4
+}));
+
+const mantas: MantaRay[] = Array.from({ length: 2 }, (_, i) => ({
+  x: Math.random() * W,
+  y: H * (0.25 + i * 0.45),
+  vx: (i === 0 ? 1 : -1) * (0.55 + Math.random() * 0.3),
+  vy: (Math.random() - 0.5) * 0.15,
+  size: 28 + Math.random() * 12,
+  wingPhase: Math.random() * Math.PI * 2,
+  colorIdx: (i + 2) % 4
 }));
 
 const eels: NoodleEel[] = Array.from({ length: 3 }, (_, i) => {
   const sx = Math.random() * W;
   const sy = Math.random() * H;
   return {
-    nodes: Array.from({ length: 18 }, (_, n) => ({ x: sx - n * 9, y: sy })),
-    vx: 1.1,
+    nodes: Array.from({ length: 20 }, (_, n) => ({ x: sx - n * 8, y: sy })),
+    vx: 1.2,
     vy: 0.3,
     phase: i * 2.1,
     colorIdx: i % 4
   };
 });
 
-const fishes: Fish[] = Array.from({ length: 26 }, () => ({
+const fishes: Fish[] = Array.from({ length: 30 }, () => ({
   x: Math.random() * W,
   y: Math.random() * H,
   vx: (Math.random() - 0.5) * 1.4,
   vy: (Math.random() - 0.5) * 0.7,
   size: 5 + Math.random() * 4.5,
   phase: Math.random() * Math.PI * 2,
-  speed: 0.95 + Math.random() * 0.5
+  speed: 0.95 + Math.random() * 0.55
 }));
 
-const bubbles: Bubble[] = Array.from({ length: 18 }, () => ({
+const bubbles: Bubble[] = Array.from({ length: 22 }, () => ({
   x: Math.random() * W,
   y: Math.random() * H,
-  vy: -0.35 - Math.random() * 0.55,
-  r: 4 + Math.random() * 8,
+  vy: -0.35 - Math.random() * 0.6,
+  r: 4 + Math.random() * 8.5,
   wobble: Math.random() * Math.PI * 2
 }));
 
 const ripples: Ripple[] = [];
-const sparks: HeartSpark[] = [];
+const sparks: Spark[] = [];
 
 function spawnSparks(x: number, y: number, count: number, color: string, kind: 'heart' | 'star' | 'dot' = 'heart') {
   for (let i = 0; i < count; i++) {
     sparks.push({
-      x: x + (Math.random() - 0.5) * 18,
-      y: y + (Math.random() - 0.5) * 12,
-      vx: (Math.random() - 0.5) * 1.1,
-      vy: -0.7 - Math.random() * 1.2,
+      x: x + (Math.random() - 0.5) * 20,
+      y: y + (Math.random() - 0.5) * 14,
+      vx: (Math.random() - 0.5) * 1.3,
+      vy: -0.7 - Math.random() * 1.3,
       life: 1,
       kind,
       color
     });
   }
-  if (sparks.length > 90) sparks.splice(0, sparks.length - 90);
+  if (sparks.length > 110) sparks.splice(0, sparks.length - 110);
 }
 
-function spawnRipple(x: number, y: number) {
-  ripples.push({ x, y, r: 6, alpha: 0.65 });
-  if (ripples.length > 26) ripples.shift();
+function spawnRipple(x: number, y: number, maxR = 140, thick = false) {
+  ripples.push({ x, y, r: 6, maxR, alpha: thick ? 0.85 : 0.65, thick });
+  if (ripples.length > 32) ripples.shift();
 }
 
-function enterFullscreen() {
-  promptEl.classList.add('fade-out');
+function enterTrueFullscreen() {
+  audio.unlock();
   if (!document.fullscreenElement) {
-    document.documentElement.requestFullscreen?.().catch(() => {});
+    const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> };
+    if (el.requestFullscreen) {
+      el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+    } else if (el.webkitRequestFullscreen) {
+      el.webkitRequestFullscreen();
+    }
+  }
+}
+
+function triggerBloomWave(x: number, y: number) {
+  paletteIdx = (paletteIdx + 1) % PALETTES.length;
+  const pal = PALETTES[paletteIdx];
+  spawnRipple(x, y, Math.max(W, H) * 0.65, true);
+  audio.playBloomChord();
+  for (const j of jellies) {
+    j.squishVel -= 0.35;
+    j.mood = 'happy';
+    j.moodTimer = 95;
+    const [r, g, b] = pal.jellyColors[j.colorIdx % pal.jellyColors.length];
+    spawnSparks(j.x, j.y - j.radius * 0.5, 3, `rgb(${r},${g},${b})`, 'star');
   }
 }
 
 function interactAt(x: number, y: number, isClick: boolean) {
   const pal = PALETTES[paletteIdx];
-  // Check bubble pops
+  let hitCreature = false;
+
   for (let i = bubbles.length - 1; i >= 0; i--) {
     const b = bubbles[i];
-    if (Math.hypot(b.x - x, b.y - y) < b.r + 16) {
-      spawnRipple(b.x, b.y);
-      spawnSparks(b.x, b.y, 4, `rgb(${pal.rippleColor})`, 'star');
-      audio.playBloop(0.85 + Math.random() * 0.55);
+    if (Math.hypot(b.x - x, b.y - y) < b.r + 18) {
+      hitCreature = true;
+      spawnRipple(b.x, b.y, 70);
+      spawnSparks(b.x, b.y, 5, `rgb(${pal.rippleColor})`, 'star');
+      audio.playBloop(0.85 + Math.random() * 0.6);
       b.y = H + 20 + Math.random() * 60;
       b.x = Math.random() * W;
     }
   }
 
-  // Pet / squish jellies
   for (const j of jellies) {
     const d = Math.hypot(j.x - x, j.y - y);
-    if (d < j.radius * 1.45) {
+    if (d < j.radius * 1.5) {
+      hitCreature = true;
       const [r, g, b] = pal.jellyColors[j.colorIdx % pal.jellyColors.length];
       if (isClick) {
-        j.squishVel -= 0.42;
+        j.squishVel -= 0.45;
         j.mood = 'boop';
-        j.moodTimer = 75;
-        spawnSparks(j.x, j.y - j.radius * 0.5, 4, `rgb(${r},${g},${b})`, 'heart');
-        audio.playBloop(1.15);
+        j.moodTimer = 80;
+        spawnSparks(j.x, j.y - j.radius * 0.5, 5, `rgb(${r},${g},${b})`, 'heart');
+        audio.playBloop(1.18);
       } else if (j.mood !== 'happy') {
         j.squishVel -= 0.14;
         j.mood = 'happy';
-        j.moodTimer = 60;
+        j.moodTimer = 65;
         spawnSparks(j.x, j.y - j.radius * 0.6, 2, `rgb(${r},${g},${b})`, 'heart');
       }
     }
   }
 
-  // Puff dumbo octopuses
   for (const db of dumbos) {
-    if (Math.hypot(db.x - x, db.y - y) < db.r * 2.1) {
-      db.puff = Math.min(1, db.puff + (isClick ? 0.85 : 0.25));
-      db.happyTimer = 70;
+    if (Math.hypot(db.x - x, db.y - y) < db.r * 2.2) {
+      hitCreature = true;
+      db.puff = Math.min(1, db.puff + (isClick ? 0.9 : 0.25));
       if (isClick) {
         const [r, g, b] = pal.jellyColors[db.colorIdx % pal.jellyColors.length];
-        spawnSparks(db.x, db.y - db.r, 3, `rgb(${r},${g},${b})`, 'heart');
-        audio.playBloop(1.35);
+        spawnSparks(db.x, db.y - db.r, 4, `rgb(${r},${g},${b})`, 'heart');
+        audio.playBloop(1.38);
       }
     }
+  }
+
+  // Tapping empty water occasionally spawns a random baby jelly (up to 13)
+  if (isClick && !hitCreature && Math.random() < 0.35) {
+    const nj = createJellyfish(x, y, 20 + Math.random() * 18, Math.floor(Math.random() * 4));
+    nj.squishVel = -0.38;
+    jellies.push(nj);
+    if (jellies.length > 13) jellies.shift();
+    const [r, g, b] = pal.jellyColors[nj.colorIdx % pal.jellyColors.length];
+    spawnSparks(x, y, 5, `rgb(${r},${g},${b})`, 'star');
   }
 }
 
@@ -363,102 +410,33 @@ canvas.addEventListener('pointermove', (e) => {
 
   interactAt(e.clientX, e.clientY, false);
 
-  if (Math.random() < 0.3) {
+  if (Math.random() < 0.36) {
     const pal = PALETTES[paletteIdx];
     spawnSparks(e.clientX, e.clientY, 1, `rgb(${pal.rippleColor})`, 'dot');
   }
 });
 
 canvas.addEventListener('pointerdown', (e) => {
-  enterFullscreen();
+  enterTrueFullscreen();
+  const now = performance.now();
   pointer.x = e.clientX;
   pointer.y = e.clientY;
   pointer.active = true;
   pointer.down = true;
-  pointer.lastMove = performance.now();
-  spawnRipple(e.clientX, e.clientY);
-  audio.playRippleChime(e.clientY / Math.max(1, H));
-  interactAt(e.clientX, e.clientY, true);
+  pointer.lastMove = now;
+
+  if (now - lastTapTime < 280) {
+    triggerBloomWave(e.clientX, e.clientY);
+  } else {
+    spawnRipple(e.clientX, e.clientY);
+    audio.playRippleChime(e.clientY / Math.max(1, H));
+    interactAt(e.clientX, e.clientY, true);
+  }
+  lastTapTime = now;
 });
 
 window.addEventListener('pointerup', () => {
   pointer.down = false;
-});
-
-// Controls
-const btnSound = document.getElementById('btn-sound')!;
-const btnBreathe = document.getElementById('btn-breathe')!;
-const btnSpawn = document.getElementById('btn-spawn')!;
-const btnPalette = document.getElementById('btn-palette')!;
-const btnFs = document.getElementById('btn-fs')!;
-const breathGuide = document.getElementById('breath-guide')!;
-const breathRing = document.querySelector('.breath-ring') as HTMLElement;
-const breathLabel = document.getElementById('breath-label')!;
-
-btnSound.addEventListener('click', (e) => {
-  e.stopPropagation();
-  const on = audio.toggle();
-  btnSound.textContent = on ? 'Sound: On' : 'Sound: Off';
-  btnSound.classList.toggle('active', on);
-});
-
-let breathTimer: number | null = null;
-let breathActive = false;
-btnBreathe.addEventListener('click', (e) => {
-  e.stopPropagation();
-  breathActive = !breathActive;
-  btnBreathe.classList.toggle('active', breathActive);
-  breathGuide.classList.toggle('hidden', !breathActive);
-  if (breathTimer) clearInterval(breathTimer);
-  if (breathActive) {
-    let step = 0;
-    const cycle = () => {
-      if (step === 0) {
-        breathLabel.textContent = 'Inhale';
-        breathRing.style.transform = 'scale(1.42)';
-      } else if (step === 1) {
-        breathLabel.textContent = 'Hold';
-      } else {
-        breathLabel.textContent = 'Exhale';
-        breathRing.style.transform = 'scale(0.82)';
-      }
-      step = (step + 1) % 3;
-    };
-    cycle();
-    breathTimer = window.setInterval(cycle, 4000);
-  }
-});
-
-btnSpawn.addEventListener('click', (e) => {
-  e.stopPropagation();
-  const nj = createJellyfish(
-    W * (0.25 + Math.random() * 0.5),
-    H * (0.25 + Math.random() * 0.5),
-    22 + Math.random() * 20,
-    Math.floor(Math.random() * 4)
-  );
-  nj.squishVel = -0.35;
-  jellies.push(nj);
-  if (jellies.length > 14) jellies.shift();
-  const pal = PALETTES[paletteIdx];
-  const [r, g, b] = pal.jellyColors[nj.colorIdx % pal.jellyColors.length];
-  spawnSparks(nj.x, nj.y, 6, `rgb(${r},${g},${b})`, 'heart');
-  audio.playBloop(1.25);
-});
-
-btnPalette.addEventListener('click', (e) => {
-  e.stopPropagation();
-  paletteIdx = (paletteIdx + 1) % PALETTES.length;
-  btnPalette.textContent = PALETTES[paletteIdx].name;
-});
-
-btnFs.addEventListener('click', (e) => {
-  e.stopPropagation();
-  if (!document.fullscreenElement) {
-    document.documentElement.requestFullscreen?.().catch(() => {});
-  } else {
-    document.exitFullscreen?.().catch(() => {});
-  }
 });
 
 function updateAndDrawJelly(j: Jellyfish, pal: Palette, time: number) {
@@ -466,7 +444,6 @@ function updateAndDrawJelly(j: Jellyfish, pal: Palette, time: number) {
   const pulse = Math.sin(j.phase);
   const thrust = Math.max(0, Math.cos(j.phase));
 
-  // Spring squish physics for jello bounce!
   j.squishVel += -j.squish * 0.16;
   j.squishVel *= 0.84;
   j.squish += j.squishVel;
@@ -476,10 +453,10 @@ function updateAndDrawJelly(j: Jellyfish, pal: Palette, time: number) {
     if (j.moodTimer === 0) j.mood = 'chill';
   }
   j.blinkTimer--;
-  if (j.blinkTimer < -6) j.blinkTimer = 110 + Math.floor(Math.random() * 190);
+  if (j.blinkTimer < -6) j.blinkTimer = 100 + Math.floor(Math.random() * 190);
 
   if (Math.random() < 0.012) {
-    j.targetAngle = (Math.random() - 0.5) * 1.1;
+    j.targetAngle = (Math.random() - 0.5) * 1.15;
   }
   j.angle += (j.targetAngle - j.angle) * 0.016;
 
@@ -487,12 +464,11 @@ function updateAndDrawJelly(j: Jellyfish, pal: Palette, time: number) {
   j.vx += Math.sin(j.angle) * speed;
   j.vy -= Math.cos(j.angle) * speed;
 
-  // Hold-pointer attraction / move repulsion
   if (pointer.active && performance.now() - pointer.lastMove < 4000) {
     const dx = j.x - pointer.x;
     const dy = j.y - pointer.y;
     const dist = Math.hypot(dx, dy);
-    if (pointer.down && dist > 60 && dist < 340) {
+    if (pointer.down && dist > 60 && dist < 360) {
       j.vx -= (dx / dist) * 0.045;
       j.vy -= (dy / dist) * 0.045;
     } else if (!pointer.down && dist < 130 && dist > 1) {
@@ -518,7 +494,6 @@ function updateAndDrawJelly(j: Jellyfish, pal: Palette, time: number) {
   const bellH = j.radius * (0.78 - pulse * 0.09 + j.squish * 0.35);
   const [r, g, b] = pal.jellyColors[j.colorIdx % pal.jellyColors.length];
 
-  // Verlet tentacles
   const cosA = Math.cos(j.angle);
   const sinA = Math.sin(j.angle);
   for (let t = 0; t < j.tentacles.length; t++) {
@@ -578,29 +553,27 @@ function updateAndDrawJelly(j: Jellyfish, pal: Palette, time: number) {
       const my = (chain[n].y + chain[n + 1].y) * 0.5;
       ctx.quadraticCurveTo(chain[n].x, chain[n].y, mx, my);
     }
-    ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${j.variant === 'noodle' ? 0.42 : 0.3})`;
-    ctx.lineWidth = j.variant === 'noodle' ? 2.2 : t % 2 === 0 ? 1.8 : 1.1;
+    ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${j.variant === 'noodle' ? 0.44 : 0.3})`;
+    ctx.lineWidth = j.variant === 'noodle' ? 2.3 : t % 2 === 0 ? 1.8 : 1.1;
     ctx.stroke();
   }
 
-  // Draw kawaii bioluminescent bell
   ctx.save();
   ctx.translate(j.x, j.y);
   ctx.rotate(j.angle);
 
-  const glow = ctx.createRadialGradient(0, -bellH * 0.2, bellW * 0.1, 0, 0, bellW * 1.5);
-  glow.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${j.mood !== 'chill' ? 0.55 : 0.38})`);
-  glow.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, 0.14)`);
+  const glow = ctx.createRadialGradient(0, -bellH * 0.2, bellW * 0.1, 0, 0, bellW * 1.55);
+  glow.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${j.mood !== 'chill' ? 0.58 : 0.38})`);
+  glow.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, 0.15)`);
   glow.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
   ctx.fillStyle = glow;
   ctx.beginPath();
-  ctx.arc(0, 0, bellW * 1.5, 0, Math.PI * 2);
+  ctx.arc(0, 0, bellW * 1.55, 0, Math.PI * 2);
   ctx.fill();
 
-  // Weird cute cat ears or crown on variant
   if (j.variant === 'cat') {
     ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.35)`;
-    ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.65)`;
+    ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.68)`;
     ctx.lineWidth = 1.2;
     for (const dir of [-1, 1]) {
       ctx.beginPath();
@@ -612,14 +585,14 @@ function updateAndDrawJelly(j: Jellyfish, pal: Palette, time: number) {
       ctx.stroke();
     }
   } else if (j.variant === 'crown') {
-    ctx.fillStyle = 'rgba(253, 224, 71, 0.75)';
+    ctx.fillStyle = 'rgba(253, 224, 71, 0.8)';
     ctx.beginPath();
     ctx.moveTo(-bellW * 0.26, -bellH * 0.85);
-    ctx.lineTo(-bellW * 0.3, -bellH * 1.22);
+    ctx.lineTo(-bellW * 0.3, -bellH * 1.24);
     ctx.lineTo(-bellW * 0.1, -bellH * 1.0);
-    ctx.lineTo(0, -bellH * 1.28);
+    ctx.lineTo(0, -bellH * 1.3);
     ctx.lineTo(bellW * 0.1, -bellH * 1.0);
-    ctx.lineTo(bellW * 0.3, -bellH * 1.22);
+    ctx.lineTo(bellW * 0.3, -bellH * 1.24);
     ctx.lineTo(bellW * 0.26, -bellH * 0.85);
     ctx.closePath();
     ctx.fill();
@@ -632,37 +605,43 @@ function updateAndDrawJelly(j: Jellyfish, pal: Palette, time: number) {
   ctx.closePath();
 
   const domeGrad = ctx.createLinearGradient(0, -bellH, 0, bellH * 0.3);
-  domeGrad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.52)`);
+  domeGrad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.54)`);
   domeGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0.12)`);
   ctx.fillStyle = domeGrad;
   ctx.fill();
-  ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.65)`;
+  ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.68)`;
   ctx.lineWidth = 1.4;
   ctx.stroke();
 
-  // Kawaii face (blushing cheeks + expressive eyes!)
+  if (j.variant === 'shroom') {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
+    ctx.beginPath();
+    ctx.arc(-bellW * 0.42, -bellH * 0.45, bellW * 0.12, 0, Math.PI * 2);
+    ctx.arc(bellW * 0.36, -bellH * 0.5, bellW * 0.1, 0, Math.PI * 2);
+    ctx.arc(0, -bellH * 0.68, bellW * 0.09, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   const eyeX = bellW * 0.28;
-  const eyeY = -bellH * 0.22;
-  ctx.fillStyle = 'rgba(244, 114, 182, 0.45)';
+  const eyeY = -bellH * 0.2;
+  ctx.fillStyle = 'rgba(244, 114, 182, 0.48)';
   ctx.beginPath();
   ctx.ellipse(-eyeX * 1.45, eyeY + 4, 4.2, 2.3, 0, 0, Math.PI * 2);
   ctx.ellipse(eyeX * 1.45, eyeY + 4, 4.2, 2.3, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
   ctx.lineWidth = 1.6;
   ctx.lineCap = 'round';
 
   if (j.mood === 'happy') {
-    // Happy ^ ^ eyes
     for (const dir of [-1, 1]) {
       ctx.beginPath();
       ctx.arc(dir * eyeX, eyeY + 2, 3.2, Math.PI * 1.1, Math.PI * 1.9);
       ctx.stroke();
     }
   } else if (j.mood === 'boop') {
-    // Surprised > < squint!
     ctx.beginPath();
     ctx.moveTo(-eyeX - 3, eyeY - 2);
     ctx.lineTo(-eyeX + 2, eyeY);
@@ -672,7 +651,6 @@ function updateAndDrawJelly(j: Jellyfish, pal: Palette, time: number) {
     ctx.lineTo(eyeX + 3, eyeY + 2);
     ctx.stroke();
   } else if (j.blinkTimer < 0) {
-    // Blinking - -
     for (const dir of [-1, 1]) {
       ctx.beginPath();
       ctx.moveTo(dir * eyeX - 3, eyeY);
@@ -680,23 +658,23 @@ function updateAndDrawJelly(j: Jellyfish, pal: Palette, time: number) {
       ctx.stroke();
     }
   } else {
-    // Sparkling round eyes
-    for (const dir of [-1, 1]) {
+    const eyes = j.variant === 'alien' ? [-eyeX, 0, eyeX] : [-eyeX, eyeX];
+    for (const ex of eyes) {
+      const ey = ex === 0 ? eyeY - 5 : eyeY;
       ctx.beginPath();
-      ctx.arc(dir * eyeX, eyeY, 2.6, 0, Math.PI * 2);
+      ctx.arc(ex, ey, 2.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = `rgba(${r},${g},${b},0.9)`;
       ctx.beginPath();
-      ctx.arc(dir * eyeX - 0.8, eyeY - 0.8, 0.9, 0, Math.PI * 2);
+      ctx.arc(ex - 0.8, ey - 0.8, 0.9, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
     }
   }
 
-  // Tiny cute smile (w or o)
   ctx.beginPath();
   if (j.mood === 'boop') {
-    ctx.arc(0, eyeY + 4, 2.1, 0, Math.PI * 2);
+    ctx.arc(0, eyeY + 4.5, 2.1, 0, Math.PI * 2);
   } else {
     ctx.arc(-1.8, eyeY + 3, 1.8, 0, Math.PI);
     ctx.arc(1.8, eyeY + 3, 1.8, 0, Math.PI);
@@ -706,23 +684,58 @@ function updateAndDrawJelly(j: Jellyfish, pal: Palette, time: number) {
   ctx.restore();
 }
 
+function updateAndDrawMantas(pal: Palette) {
+  for (const m of mantas) {
+    m.wingPhase += 0.045;
+    m.x += m.vx;
+    m.y += m.vy + Math.sin(m.wingPhase * 0.6) * 0.25;
+    if (m.x < -80) m.x = W + 80;
+    if (m.x > W + 80) m.x = -80;
+    if (m.y < -60) m.y = H + 60;
+    if (m.y > H + 60) m.y = -60;
+
+    const [r, g, b] = pal.jellyColors[m.colorIdx % pal.jellyColors.length];
+    const ang = Math.atan2(m.vy, m.vx);
+    const flap = Math.sin(m.wingPhase) * m.size * 0.48;
+
+    ctx.save();
+    ctx.translate(m.x, m.y);
+    ctx.rotate(ang);
+    ctx.beginPath();
+    ctx.moveTo(m.size, 0);
+    ctx.quadraticCurveTo(0, -m.size * 0.9 - flap, -m.size * 0.55, 0);
+    ctx.quadraticCurveTo(0, m.size * 0.9 + flap, m.size, 0);
+    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.18)`;
+    ctx.fill();
+    ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.42)`;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Long slender tail
+    ctx.beginPath();
+    ctx.moveTo(-m.size * 0.5, 0);
+    ctx.quadraticCurveTo(-m.size * 1.1, flap * 0.3, -m.size * 1.6, 0);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
 function updateAndDrawDumbos(pal: Palette) {
   for (const d of dumbos) {
     d.flapPhase += 0.08;
     d.puff *= 0.97;
-    if (d.happyTimer > 0) d.happyTimer--;
 
     if (pointer.down && pointer.active) {
       const dx = pointer.x - d.x;
       const dy = pointer.y - d.y;
       const dist = Math.hypot(dx, dy) || 1;
       if (dist > 40 && dist < 360) {
-        d.vx += (dx / dist) * 0.035;
-        d.vy += (dy / dist) * 0.035;
+        d.vx += (dx / dist) * 0.038;
+        d.vy += (dy / dist) * 0.038;
       }
     }
 
-    d.vx += (Math.random() - 0.5) * 0.02;
+    d.vx += (Math.random() - 0.5) * 0.025;
     d.vy += Math.sin(d.flapPhase * 0.5) * 0.012;
     d.vx *= 0.98;
     d.vy *= 0.98;
@@ -735,15 +748,13 @@ function updateAndDrawDumbos(pal: Palette) {
     if (d.y > H + 30) d.y = -30;
 
     const [r, g, b] = pal.jellyColors[d.colorIdx % pal.jellyColors.length];
-    const rad = d.r * (1 + d.puff * 0.45);
-    const earFlap = Math.sin(d.flapPhase) * 0.4;
+    const rad = d.r * (1 + d.puff * 0.5);
+    const earFlap = Math.sin(d.flapPhase) * 0.42;
 
     ctx.save();
     ctx.translate(d.x, d.y);
-
-    // Flappy dumbo ears
-    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.35)`;
-    ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.65)`;
+    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.38)`;
+    ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.68)`;
     ctx.lineWidth = 1.2;
     for (const dir of [-1, 1]) {
       ctx.save();
@@ -756,21 +767,18 @@ function updateAndDrawDumbos(pal: Palette) {
       ctx.restore();
     }
 
-    // Chubby body
     ctx.beginPath();
     ctx.arc(0, 0, rad, Math.PI, 0);
     ctx.bezierCurveTo(rad, rad * 0.85, -rad, rad * 0.85, -rad, 0);
-    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.42)`;
+    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.44)`;
     ctx.fill();
     ctx.stroke();
 
-    // Cute eyes
     ctx.fillStyle = '#fff';
     ctx.beginPath();
     ctx.arc(-rad * 0.32, 0, 2.2, 0, Math.PI * 2);
     ctx.arc(rad * 0.32, 0, 2.2, 0, Math.PI * 2);
     ctx.fill();
-
     ctx.restore();
   }
 }
@@ -784,17 +792,17 @@ function updateAndDrawEels(pal: Palette, time: number) {
       const dy = pointer.y - head.y;
       const dist = Math.hypot(dx, dy) || 1;
       if (dist > 30) {
-        e.vx += (dx / dist) * 0.09;
-        e.vy += (dy / dist) * 0.09;
+        e.vx += (dx / dist) * 0.095;
+        e.vy += (dy / dist) * 0.095;
       }
     } else {
-      e.vx += Math.cos(time * 0.001 + e.phase) * 0.04;
-      e.vy += Math.sin(time * 0.0013 + e.phase) * 0.04;
+      e.vx += Math.cos(time * 0.0011 + e.phase) * 0.045;
+      e.vy += Math.sin(time * 0.0014 + e.phase) * 0.045;
     }
 
     const mag = Math.hypot(e.vx, e.vy) || 1;
-    e.vx = (e.vx / mag) * 1.85;
-    e.vy = (e.vy / mag) * 1.85;
+    e.vx = (e.vx / mag) * 1.9;
+    e.vy = (e.vy / mag) * 1.9;
     head.x += e.vx;
     head.y += e.vy;
 
@@ -824,8 +832,8 @@ function updateAndDrawEels(pal: Palette, time: number) {
     for (let i = 1; i < e.nodes.length; i++) {
       ctx.lineTo(e.nodes[i].x, e.nodes[i].y);
     }
-    ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.5)`;
-    ctx.lineWidth = 4.2;
+    ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.52)`;
+    ctx.lineWidth = 4.4;
     ctx.lineCap = 'round';
     ctx.stroke();
 
@@ -870,9 +878,9 @@ function updateAndDrawFish(pal: Palette) {
       const dx = f.x - pointer.x;
       const dy = f.y - pointer.y;
       const d = Math.hypot(dx, dy);
-      if (pointer.down && d > 40 && d < 280) {
-        f.vx -= (dx / d) * 0.09;
-        f.vy -= (dy / d) * 0.09;
+      if (pointer.down && d > 40 && d < 300) {
+        f.vx -= (dx / d) * 0.095;
+        f.vy -= (dy / d) * 0.095;
       } else if (!pointer.down && d < 110 && d > 1) {
         f.vx += (dx / d) * 0.12;
         f.vy += (dy / d) * 0.12;
@@ -931,7 +939,7 @@ function drawSparksAndBubbles(pal: Palette) {
     const s = sparks[i];
     s.x += s.vx;
     s.y += s.vy;
-    s.life -= 0.018;
+    s.life -= 0.017;
     if (s.life <= 0) {
       sparks.splice(i, 1);
       continue;
@@ -964,30 +972,31 @@ function animate(time: number) {
   ctx.fillRect(0, 0, W, H);
 
   if (pointer.down && pointer.active) {
-    const orb = ctx.createRadialGradient(pointer.x, pointer.y, 4, pointer.x, pointer.y, 110);
-    orb.addColorStop(0, `rgba(${pal.rippleColor}, 0.28)`);
+    const orb = ctx.createRadialGradient(pointer.x, pointer.y, 4, pointer.x, pointer.y, 125);
+    orb.addColorStop(0, `rgba(${pal.rippleColor}, 0.3)`);
     orb.addColorStop(1, `rgba(${pal.rippleColor}, 0)`);
     ctx.fillStyle = orb;
     ctx.beginPath();
-    ctx.arc(pointer.x, pointer.y, 110, 0, Math.PI * 2);
+    ctx.arc(pointer.x, pointer.y, 125, 0, Math.PI * 2);
     ctx.fill();
   }
 
   for (let i = ripples.length - 1; i >= 0; i--) {
     const rp = ripples[i];
-    rp.r += 1.6;
-    rp.alpha *= 0.972;
-    if (rp.alpha < 0.015) {
+    rp.r += rp.thick ? 3.2 : 1.7;
+    rp.alpha *= rp.thick ? 0.96 : 0.972;
+    if (rp.alpha < 0.015 || rp.r > rp.maxR) {
       ripples.splice(i, 1);
       continue;
     }
     ctx.strokeStyle = `rgba(${pal.rippleColor}, ${rp.alpha})`;
-    ctx.lineWidth = 1.3;
+    ctx.lineWidth = rp.thick ? 2.4 : 1.3;
     ctx.beginPath();
     ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
     ctx.stroke();
   }
 
+  updateAndDrawMantas(pal);
   updateAndDrawFish(pal);
   updateAndDrawEels(pal, time);
   updateAndDrawDumbos(pal);
