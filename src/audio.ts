@@ -1,13 +1,14 @@
 /**
- * Gentle procedural WebAudio engine for the Jelly World:
- * - Warm, mind-soothing ambient pad drone (auto-unlocks on first touch)
+ * Gentle procedural WebAudio engine for the Helium Jelly Cartoon World:
+ * - Airy, soothing music-box pad drone (auto-unlocks on first touch)
  * - Soft kalimba/celesta chimes
- * - Cute squishy "bloop" & "boing" sounds when pets bounce or nuzzle
+ * - Cute squishy bloops, soap-bubble pops, happy munch pops, and fiesta chords
  */
 export class CalmAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private started = false;
+  private lastPopAt = 0;
 
   unlock() {
     if (!this.ctx) {
@@ -18,7 +19,7 @@ export class CalmAudio {
     }
     if (!this.started && this.ctx && this.master) {
       this.started = true;
-      this.master.gain.setTargetAtTime(0.22, this.ctx.currentTime, 0.9);
+      this.master.gain.setTargetAtTime(0.24, this.ctx.currentTime, 0.85);
     }
   }
 
@@ -30,11 +31,11 @@ export class CalmAudio {
     this.master.gain.value = 0;
     this.master.connect(this.ctx.destination);
 
-    // Warm soft low-passed pad chord (Cmaj9-ish gentle hum)
-    const freqs = [130.81, 196.0, 246.94, 293.66];
+    // Dreamy airy Fmaj9-like soft pad hum
+    const freqs = [174.61, 220.0, 261.63, 329.63, 392.0];
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = 340;
+    filter.frequency.value = 420;
     filter.connect(this.master);
 
     freqs.forEach((f, i) => {
@@ -42,7 +43,8 @@ export class CalmAudio {
       const g = this.ctx!.createGain();
       osc.type = i % 2 === 0 ? 'sine' : 'triangle';
       osc.frequency.value = f;
-      g.gain.value = 0.035;
+      osc.detune.value = (i - 2) * 3.5;
+      g.gain.value = i === 0 ? 0.028 : 0.018;
       osc.connect(g);
       g.connect(filter);
       osc.start();
@@ -51,7 +53,7 @@ export class CalmAudio {
 
   playChime(normalizedY = 0.5) {
     if (!this.started || !this.ctx || !this.master) return;
-    const scale = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99];
+    const scale = [349.23, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
     const idx = Math.min(scale.length - 1, Math.max(0, Math.floor((1 - normalizedY) * scale.length)));
     const freq = scale[idx];
 
@@ -62,13 +64,13 @@ export class CalmAudio {
     osc.frequency.setValueAtTime(freq, now);
 
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.08, now + 0.035);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.8);
+    gain.gain.exponentialRampToValueAtTime(0.065, now + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.45);
 
     osc.connect(gain);
     gain.connect(this.master);
     osc.start(now);
-    osc.stop(now + 1.9);
+    osc.stop(now + 1.55);
   }
 
   playBloop(pitch = 1) {
@@ -77,36 +79,82 @@ export class CalmAudio {
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sine';
-    const base = 290 * pitch;
+    const base = 310 * pitch;
     osc.frequency.setValueAtTime(base, now);
-    osc.frequency.exponentialRampToValueAtTime(base * 1.9, now + 0.085);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.85, now + 0.075);
 
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.09, now + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    gain.gain.exponentialRampToValueAtTime(0.075, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
 
     osc.connect(gain);
     gain.connect(this.master);
     osc.start(now);
-    osc.stop(now + 0.15);
+    osc.stop(now + 0.14);
+  }
+
+  playPop(pitch = 1) {
+    if (!this.started || !this.ctx || !this.master) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastPopAt < 0.045) return;
+    this.lastPopAt = now;
+
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    const base = (440 + Math.random() * 140) * pitch;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 2.4, now + 0.048);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.085, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
+
+    osc.connect(gain);
+    gain.connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.08);
+  }
+
+  playChomp() {
+    if (!this.started || !this.ctx || !this.master) return;
+    const now = this.ctx.currentTime;
+    [0, 0.085].forEach((offset, i) => {
+      const t = now + offset;
+      const osc = this.ctx!.createOscillator();
+      const gain = this.ctx!.createGain();
+      osc.type = 'triangle';
+      const base = i === 0 ? 340 : 460;
+      osc.frequency.setValueAtTime(base, t);
+      osc.frequency.exponentialRampToValueAtTime(base * 1.4, t + 0.045);
+
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.065, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.075);
+
+      osc.connect(gain);
+      gain.connect(this.master!);
+      osc.start(t);
+      osc.stop(t + 0.085);
+    });
   }
 
   playBloomChord() {
     if (!this.started || !this.ctx || !this.master) return;
-    const notes = [261.63, 329.63, 392.0, 523.25, 659.25];
+    const notes = [349.23, 440.0, 523.25, 659.25, 783.99, 1046.5];
     notes.forEach((freq, i) => {
-      const now = this.ctx!.currentTime + i * 0.055;
+      const now = this.ctx!.currentTime + i * 0.052;
       const osc = this.ctx!.createOscillator();
       const gain = this.ctx!.createGain();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(freq, now);
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(0.045, now + 0.05);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 2.1);
+      gain.gain.exponentialRampToValueAtTime(0.042, now + 0.035);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.85);
       osc.connect(gain);
       gain.connect(this.master!);
       osc.start(now);
-      osc.stop(now + 2.2);
+      osc.stop(now + 1.95);
     });
   }
 }
