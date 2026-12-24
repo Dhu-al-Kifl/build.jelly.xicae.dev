@@ -1,0 +1,12 @@
+{
+  "name": "Jelly",
+  "short_name": "Jelly",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "background_color": "#f8e8f8",
+  "theme_color": "#f8e8f8",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

@@ -21,3 +21,13 @@
 
 https://:project.pages.dev/*
   X-Robots-Tag: noindex, nofollow
+
+/
+  Cache-Control: no-cache
+
+/index.html
+  Cache-Control: no-cache
+
+/jelly.webmanifest
+  Cache-Control: no-cache
+  Content-Type: application/manifest+json
