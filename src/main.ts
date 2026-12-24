@@ -1,3 +1,6 @@
+import { roam } from './roam';
+const walk=!new URLSearchParams(location.search).has('classic');
+import { playground } from './islands';
 import './style.css';
 import * as THREE from 'three';
 import { CalmAudio, type BeatState } from './audio';
@@ -29,18 +32,25 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.06;
 
 const scene = new THREE.Scene();
-let themeIdx = 0;
+const islands=playground(scene);
+const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+let themeIdx = islands.theme % THEMES_3D.length;
 let skyTex = createSkyTexture(THEMES_3D[themeIdx]);
 scene.background = skyTex;
 scene.fog = new THREE.Fog(THEMES_3D[themeIdx].fogColor, 22, 46);
 
 // Responsive camera
-const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 100);
+const camera = new THREE.PerspectiveCamera(walk?78:42, window.innerWidth / window.innerHeight, 0.1, 100);
 function updateCameraFit() {
   const w = Math.max(window.innerWidth, document.documentElement.clientWidth || 1);
   const h = Math.max(window.innerHeight, document.documentElement.clientHeight || 1);
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
+  if(walk){
+    if(camera.position.lengthSq()===0)camera.position.set(0,1.75,6);
+    camera.updateProjectionMatrix();
+    return;
+  }
   // Generous portrait pullback so the entire circular island + every toy fits cleanly on narrow phones!
   const portraitBoost = camera.aspect < 1 ? (1 - camera.aspect) * 20.5 : 0;
   camera.position.set(0, 6.4 + portraitBoost * 0.42, 13.8 + portraitBoost);
@@ -324,7 +334,7 @@ spawnCapsuleEgg();
 const peekState = {
   active: false,
   timer: 0,
-  cooldown: 420,
+  cooldown: 1800,
   progress: 0,
   rig: null as PetRig3D | null
 };
@@ -365,6 +375,8 @@ function spawnTreat3D(x: number, z: number) {
 
 function applyTheme3D(idx: number) {
   const th = THEMES_3D[idx];
+  const layout=islands.load(th);
+  pudding.group.position.set(layout.x,.25,layout.z);
   skyTex.dispose();
   skyTex = createSkyTexture(th);
   scene.background = skyTex;
@@ -403,7 +415,7 @@ let dragPrev = new THREE.Vector3();
 let dragVel = new THREE.Vector3();
 let pointerNormX = 0;
 let pointerNormY = 0;
-let lastTapTime = 0;
+let lastTapTime = -Infinity;
 let tapStreak = 0;
 
 function toNDC(clientX: number, clientY: number) {
@@ -441,18 +453,43 @@ function triggerFiesta3D() {
   if (pets.length < TARGET_PETS + 2) spawnPet();
 }
 
-canvas.addEventListener('pointerdown', (e) => {
+function nextIsland(){
+  islands.advance();
+  themeIdx=islands.theme % THEMES_3D.length;
+  applyTheme3D(themeIdx);
+  gameTime=0;
+}
+let gameTime=0, game=0;
+canvas.addEventListener('pointerdown',e=>{
   audio.unlock();
   tryFullscreen();
+  if(!walk)tap(e);
+});
+const move=walk?roam(canvas,camera,nextIsland,tap):null;
+function tap(e:PointerEvent){
   toNDC(e.clientX, e.clientY);
 
+  raycaster.setFromCamera(ndc, camera);
+  const toys:THREE.Object3D[]=[islands.ball,pudding.group,...fx.bubbles.map(b=>b.mesh),
+    ...pets.filter(p=>!p.despawning).map(p=>p.rig.root)];
+  if(capsuleEgg.active && capsuleEgg.mesh)toys.push(capsuleEgg.mesh);
+  if(peekState.active && peekState.rig)toys.push(peekState.rig.root);
+  let hit:THREE.Object3D|null=raycaster.intersectObjects(toys,true).find(h=>{
+    for(let obj:THREE.Object3D|null=h.object;obj;obj=obj.parent)if(!obj.visible)return false;
+    return true;
+  })?.object??null;
+  while(hit && !toys.includes(hit))hit=hit.parent;
+  if (hit===islands.ball && islands.kick(raycaster)) {
+    tapStreak=0;
+    return;
+  }
+  if(hit || peekState.active)lastTapTime=-Infinity;
   const now = performance.now();
   tapStreak = now - lastTapTime < 340 ? tapStreak + 1 : 1;
-  lastTapTime = now;
+  lastTapTime = hit ? -Infinity : now;
 
   if (tapStreak === 3) {
-    themeIdx = (themeIdx + 1) % THEMES_3D.length;
-    applyTheme3D(themeIdx);
+    nextIsland();
     triggerFiesta3D();
     tapStreak = 0;
     return;
@@ -466,8 +503,8 @@ canvas.addEventListener('pointerdown', (e) => {
 
   // 1. Tap Peek-a-Boo giant close-up face!
   if (peekState.active && peekState.rig) {
-    const hits = raycaster.intersectObject(peekState.rig.root, true);
-    if (hits.length > 0) {
+    if (hit===peekState.rig.root) {
+      peekState.timer=Math.min(20,peekState.timer);
       setPetMood3D(peekState.rig, 'happy', false, false);
       fx.spawnBurst(peekState.rig.root.position.clone(), 9, 'heart');
       audio.playGiggle();
@@ -476,7 +513,7 @@ canvas.addEventListener('pointerdown', (e) => {
   }
 
   // 1b. Tap the Mystery Gashapon Capsule Egg (3 taps -> POP! rare shiny toy + macaron feast!)
-  if (capsuleEgg.active && capsuleEgg.mesh && raycaster.intersectObject(capsuleEgg.mesh, true).length > 0) {
+  if (capsuleEgg.active && capsuleEgg.mesh && hit===capsuleEgg.mesh) {
     capsuleEgg.taps++;
     capsuleEgg.wiggle = 0.55;
     capsuleEgg.vel.y = 0.14;
@@ -504,7 +541,7 @@ canvas.addEventListener('pointerdown', (e) => {
 
   // 2. Pop 3D soap bubbles!
   for (let i = fx.bubbles.length - 1; i >= 0; i--) {
-    if (raycaster.intersectObject(fx.bubbles[i].mesh, false).length > 0) {
+    if (hit===fx.bubbles[i].mesh) {
       fx.popBubble(i);
       audio.playPop(1.0);
       return;
@@ -515,7 +552,15 @@ canvas.addEventListener('pointerdown', (e) => {
   for (let i = pets.length - 1; i >= 0; i--) {
     const p = pets[i];
     if (p.despawning) continue;
-    if (raycaster.intersectObject(p.rig.root, true).length > 0) {
+    if (hit===p.rig.root) {
+      if(walk){
+        const away=Math.atan2(p.pos.x-camera.position.x,p.pos.z-camera.position.z);
+        p.vel.set(.135*Math.sin(away),.22,.135*Math.cos(away));
+        p.squishVel=-.28;
+        p.mood='boop';p.moodTimer=75;p.hopTimer=20;
+        fx.spawnBurst(p.pos,5,'heart');
+        return;
+      }
       grabbedPet = p;
       p.dragged = true;
       p.thrown = false;
@@ -533,10 +578,10 @@ canvas.addEventListener('pointerdown', (e) => {
   }
 
   // 4. Poke the Giant Wobbly 3D Jelly Pudding!
-  if (raycaster.intersectObject(pudding.group, true).length > 0) {
+  if (hit===pudding.group) {
     puddingState.wobbleVel += 0.42;
     fx.spawnRing(new THREE.Vector3(pudding.group.position.x, puddingState.topY, pudding.group.position.z), 0xffffff, true);
-    fx.spawnBurst(new THREE.Vector3(0, puddingState.topY + 0.4, pudding.group.position.z), 7, 'star');
+    fx.spawnBurst(new THREE.Vector3(pudding.group.position.x, puddingState.topY + 0.4, pudding.group.position.z), 7, 'star');
     audio.playBoing();
     for (const p of pets) {
       const dx = p.pos.x - pudding.group.position.x;
@@ -563,7 +608,7 @@ canvas.addEventListener('pointerdown', (e) => {
       audio.playChime(e.clientY / window.innerHeight);
     }
   }
-});
+}
 
 window.addEventListener('pointermove', (e) => {
   toNDC(e.clientX, e.clientY);
@@ -653,9 +698,27 @@ function update() {
     requestAnimationFrame(update);
     return;
   }
-  time += Math.min(0.05, clock.getDelta());
+  const dt=Math.min(.05,clock.getDelta());
+  time+=dt;
+  if(islands.tick(dt,time)){
+    fx.spawnBurst(islands.pos.clone(),8,'heart');
+    for(const p of pets) if(!p.dragged&&!p.thrown&&!p.despawning){
+      p.vel.y=.17;p.mood='happy';p.moodTimer=55;
+    }
+  }
   liveBeat = audio.getBeatState();
 
+  if(move){
+    move(dt);
+    const dx=camera.position.x-pudding.group.position.x;
+    const dz=camera.position.z-pudding.group.position.z;
+    camera.position.y=1.75+1.7*(1-THREE.MathUtils.smoothstep(Math.hypot(dx,dz),0,2.85));
+    gameTime-=dt;
+    if(gameTime<=0){
+      game=(game+1+Math.floor(Math.random()*2))%3;
+      gameTime=12+Math.random()*16;
+    }
+  }else{
   // Subtle parallax breathing camera sway + punch micro-shake on jackpots!
   const portraitBoost = camera.aspect < 1 ? (1 - camera.aspect) * 20.5 : 0;
   camShake *= 0.86;
@@ -667,6 +730,7 @@ function update() {
   camera.position.y += (targetCamY - camera.position.y) * 0.06;
   camera.lookAt(0, 0.75, 0);
 
+  }
   // Drifting fluffy 3D clouds
   for (const c of cloudObjs) {
     c.group.position.x += c.speed;
@@ -834,14 +898,26 @@ function update() {
         }
       }
 
+      if(islands.touch(p.pos,p.r)){
+        p.mood='happy';p.moodTimer=45;p.squishVel=-.15;
+      }
       // Autonomous hopping AI: chase treats OR playfully hop to friends!
+      if(walk && p.pos.distanceToSquared(camera.position)<5) p.hopTimer=Math.min(p.hopTimer,6);
       p.hopTimer--;
       const grounded = p.pos.y <= floorY + 0.06;
       if (grounded && !p.thrown && p.hopTimer <= 0) {
         p.hopTimer = 55 + Math.floor(Math.random() * 95);
         // Look for nearest snack first!
         let targetPos: THREE.Vector3 | null = null;
-        if (treats.length > 0) {
+        const distance=Math.hypot(p.pos.x-camera.position.x,p.pos.z-camera.position.z);
+        if(walk && distance<2.1){
+          // Dodge sideways at the rim so a chase can turn back into the island.
+          const bearing=Math.atan2(p.pos.x-camera.position.x,p.pos.z-camera.position.z);
+          const turn=Math.hypot(p.pos.x,p.pos.z)>4 ? 1.9 : .52;
+          const angle=bearing+(p.id%2?turn:-turn);
+          targetPos=p.pos.clone().add(new THREE.Vector3(Math.sin(angle),0,Math.cos(angle)));
+          p.hopTimer=19;
+        } else if (treats.length > 0) {
           let best = 99;
           for (const tr of treats) {
             const d = p.pos.distanceTo(tr.pos);
@@ -853,7 +929,16 @@ function update() {
         } else {
           // Otherwise play with a friend or explore the jelly pudding!
           const roll = Math.random();
-          if (roll < 0.35 && pets.length > 1) {
+          if(walk && game===1 && distance>2.6){
+            targetPos=camera.position;
+            p.hopTimer=27;
+          } else if(walk && game===2 && pets.length>1){
+            targetPos=pets[(i+1)%pets.length].pos;
+            p.hopTimer=30;
+          } else if ((walk || p.id%3===0) && roll<.78) {
+            targetPos=islands.pos;
+            p.hopTimer=35;
+          } else if (roll < 0.35 && pets.length > 1) {
             const buddy = pets[Math.floor(Math.random() * pets.length)];
             if (buddy.id !== p.id) targetPos = buddy.pos;
           } else if (roll < 0.55) {
@@ -1002,7 +1087,7 @@ function update() {
 
   // Update Cute 3D "Peek-a-Boo!" Camera Jump-Scare!
   if (peekState.active && peekState.rig) {
-    peekState.timer--;
+    peekState.timer-=dt*60;
     const targetProg = peekState.timer < 32 ? 0 : 1;
     peekState.progress += (targetProg - peekState.progress) * 0.22;
     const camDir = new THREE.Vector3();
@@ -1016,11 +1101,11 @@ function update() {
       scene.remove(peekState.rig.root);
       peekState.rig = null;
       peekState.active = false;
-      peekState.cooldown = 720 + Math.floor(Math.random() * 380);
+      peekState.cooldown = 2100 + Math.floor(Math.random() * 1200);
     }
   } else {
-    peekState.cooldown--;
-    if (peekState.cooldown <= 0) {
+    if(!reduced.matches && !grabbedPet) peekState.cooldown-=dt*60;
+    if (!reduced.matches && !grabbedPet && peekState.cooldown <= 0) {
       startPeekaboo3D();
     }
   }
@@ -1030,5 +1115,5 @@ function update() {
   requestAnimationFrame(update);
 }
 
-applyTheme3D(0);
+applyTheme3D(themeIdx);
 update();
