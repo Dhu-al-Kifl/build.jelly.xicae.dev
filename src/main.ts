@@ -351,6 +351,7 @@ function startPeekaboo3D() {
   peekState.active = true;
   peekState.timer = 155;
   peekState.progress = 0;
+  audio.react('grumpy');
   audio.playPeekaboo();
 }
 
@@ -459,8 +460,15 @@ function nextIsland(){
   applyTheme3D(themeIdx);
   gameTime=0;
 }
-let gameTime=0, game=0;
+let idleSeconds=0, dancing=false, holding=false;
+const danceCenter=new THREE.Vector3();
+window.addEventListener('pointerup',()=>holding=false);
+window.addEventListener('pointercancel',()=>holding=false);
+window.addEventListener('blur',()=>holding=false);
+let gameTime=0, game=0, lastPoke=-Infinity, pokes=0;
 canvas.addEventListener('pointerdown',e=>{
+  idleSeconds=0;
+  holding=true;
   audio.unlock();
   tryFullscreen();
   if(!walk)tap(e);
@@ -554,6 +562,10 @@ function tap(e:PointerEvent){
     if (p.despawning) continue;
     if (hit===p.rig.root) {
       if(walk){
+        pokes=now-lastPoke<2300?pokes+1:1;
+        lastPoke=now;
+        if(pokes===2)audio.react('flustered');
+        if(pokes>=3)audio.react('grumpy');
         const away=Math.atan2(p.pos.x-camera.position.x,p.pos.z-camera.position.z);
         p.vel.set(.135*Math.sin(away),.22,.135*Math.cos(away));
         p.squishVel=-.28;
@@ -701,6 +713,7 @@ function update() {
   const dt=Math.min(.05,clock.getDelta());
   time+=dt;
   if(islands.tick(dt,time)){
+    audio.react('relief');
     fx.spawnBurst(islands.pos.clone(),8,'heart');
     for(const p of pets) if(!p.dragged&&!p.thrown&&!p.despawning){
       p.vel.y=.17;p.mood='happy';p.moodTimer=55;
@@ -713,9 +726,24 @@ function update() {
     const dx=camera.position.x-pudding.group.position.x;
     const dz=camera.position.z-pudding.group.position.z;
     camera.position.y=1.75+1.7*(1-THREE.MathUtils.smoothstep(Math.hypot(dx,dz),0,2.85));
+    idleSeconds=holding ? 0 : idleSeconds+dt;
+    const party=idleSeconds>9 && (idleSeconds-9)%42<13;
+    if(party!==dancing){
+      dancing=party;
+      if(dancing){
+        camera.getWorldDirection(danceCenter);
+        danceCenter.y=0;
+        danceCenter.normalize().multiplyScalar(4.5).add(camera.position);
+        danceCenter.y=0;
+        danceCenter.clampLength(0,3.5);
+        for(const p of pets)p.hopTimer=0;
+        audio.react('dance');
+      }else gameTime=0;
+    }
     gameTime-=dt;
-    if(gameTime<=0){
+    if(!dancing && gameTime<=0){
       game=(game+1+Math.floor(Math.random()*2))%3;
+      audio.react(game===1?'chase':game===2?'dash':'curious');
       gameTime=12+Math.random()*16;
     }
   }else{
@@ -910,7 +938,12 @@ function update() {
         // Look for nearest snack first!
         let targetPos: THREE.Vector3 | null = null;
         const distance=Math.hypot(p.pos.x-camera.position.x,p.pos.z-camera.position.z);
-        if(walk && distance<2.1){
+        if(dancing){
+          const a=2*Math.PI*i/pets.length+time*.66;
+          targetPos=new THREE.Vector3(danceCenter.x+Math.cos(a)*2.1,0,danceCenter.z+Math.sin(a)*1.5);
+          p.hopTimer=18;
+          p.mood='happy'; p.moodTimer=35;
+        } else if(walk && distance<2.1){
           // Dodge sideways at the rim so a chase can turn back into the island.
           const bearing=Math.atan2(p.pos.x-camera.position.x,p.pos.z-camera.position.z);
           const turn=Math.hypot(p.pos.x,p.pos.z)>4 ? 1.9 : .52;
@@ -1048,7 +1081,10 @@ function update() {
 
     p.rig.root.position.copy(p.pos);
     p.rig.root.scale.set(sx, sy, sz);
-    p.rig.root.rotation.y += (p.yaw - p.rig.root.rotation.y) * 0.12;
+    const facing=dancing?Math.atan2(camera.position.x-p.pos.x,camera.position.z-p.pos.z):p.yaw;
+    const turn=facing-p.rig.root.rotation.y;
+    p.rig.root.rotation.y+=Math.atan2(Math.sin(turn),Math.cos(turn))*.12;
+    p.rig.root.rotation.z=dancing&&!reduced.matches ? .16*Math.sin(time*6.28+i*.78):0;
     p.rig.bodyGroup.rotation.x += p.spinVel.x;
     p.rig.bodyGroup.rotation.z += p.spinVel.z;
     p.spinVel.multiplyScalar(0.92);
@@ -1104,8 +1140,8 @@ function update() {
       peekState.cooldown = 2100 + Math.floor(Math.random() * 1200);
     }
   } else {
-    if(!reduced.matches && !grabbedPet) peekState.cooldown-=dt*60;
-    if (!reduced.matches && !grabbedPet && peekState.cooldown <= 0) {
+    if(!reduced.matches && !grabbedPet && !dancing && !holding) peekState.cooldown-=dt*60;
+    if (!reduced.matches && !grabbedPet && !dancing && !holding && peekState.cooldown <= 0) {
       startPeekaboo3D();
     }
   }
