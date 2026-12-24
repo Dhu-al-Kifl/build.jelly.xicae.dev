@@ -1,6 +1,6 @@
 import type { PerspectiveCamera } from 'three';
 
-export function roam(canvas:HTMLCanvasElement, camera:PerspectiveCamera, cross:()=>void, tap:(e:PointerEvent)=>void) {
+export function roam(canvas:HTMLCanvasElement, camera:PerspectiveCamera, cross:()=>void, tap:(e:PointerEvent)=>void, parked:()=>boolean=()=>false) {
   let yaw=0, pitch=-.23, id:number|null=null, x=0,y=0, start=0, travel=0;
   canvas.style.touchAction='none';
   canvas.addEventListener('pointerdown',e=>{
@@ -27,7 +27,7 @@ export function roam(canvas:HTMLCanvasElement, camera:PerspectiveCamera, cross:(
   window.addEventListener('blur',()=>id=null);
   return (dt:number)=>{
     const p=camera.position;
-    if(id!==null && performance.now()-start>=265){
+    if(id===null && !parked()){
       p.x-=Math.sin(yaw)*dt*3.65;
       p.z-=Math.cos(yaw)*dt*3.65;
       if(Math.hypot(p.x,p.z)>6.35){

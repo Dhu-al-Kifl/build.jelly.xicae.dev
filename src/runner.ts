@@ -1,3 +1,4 @@
+import {paceControl} from './motion';
 import * as T from 'three';
 import {CalmAudio} from './audio';
 import {createPet3D,createSkyTexture,createTreat3D,setPetMood3D} from './models';
@@ -25,6 +26,8 @@ function fit(){
 }
 fit();
 window.addEventListener('resize',fit);
+document.addEventListener('fullscreenchange',()=>requestAnimationFrame(fit));
+window.visualViewport?.addEventListener('resize',fit);
 
 const route=trail(Math.floor(Math.random()*2147483647));
 const sphere=new T.SphereGeometry(1,12,9);
@@ -120,6 +123,22 @@ function section(){
       }
       for(let j=0;j<6;j++)oval(j*2,side*3.1,.06,.13,.11,.29,0xfff8ed);
     }
+    // Floating balloon gardens and lanterns appear in clusters off the path.
+    if(roll(87)<.42){
+      const side=roll(88)<.5?1:-1;
+      for(let j=0;j<3;j++){
+        const h=5+roll(89+j)*5;
+        const w=side*(2.3+j*2.3);
+        oval(3+j*2,w,h,1.25,1.52,1.25,pal[j===0?1:4]);
+        oval(3+j*2,w,h-1.52,.33,.22,.33,0xffe4ac);
+        oval(3+j*2,w,h-2.06,.055,.49,.055,0xfff8dc);
+        oval(3+j*2,w,h-2.61,.46,.34,.46,pal[2]);
+      }
+    }
+    if(roll(94)<.22)for(let j=0;j<12;j++){
+      const a=j*Math.PI/6;
+      oval(6,3.55*Math.cos(a),2.9+.55*Math.sin(a),.19,.25,.19,0xffe54a);
+    }
     if(n%4===2)for(let j=0;j<=16;j++){
       const a=Math.PI*j/16;
       oval(1,3.65*Math.cos(a),4.7*Math.sin(a),.61,.66,.56,j%2?pal[1]:0xfff9d9);
@@ -138,7 +157,7 @@ function section(){
     berry.rotation.x=.4*Math.sin(time*2);
     berry.position.y=.94+.13*Math.sin(time*4);
     const ahead=n*length+7-s;
-    if(!paused && !used && ahead<1.12 && ahead>-.3 && Math.abs(offset-data.lane*laneWidth)<.82){
+    if(!pace.stopped && !used && ahead<1.12 && ahead>-.3 && Math.abs(offset-data.lane*laneWidth)<.82){
       used=true;item.visible=false;
       const result=contact(data.kind,height,slide>0);
       if(result==='bounce'){jump(7.6);audio.playBoing()}
@@ -159,10 +178,88 @@ const friends=cast.map((species,i)=>{
   const shade=new T.Mesh(new T.CircleGeometry(1,18),new T.MeshBasicMaterial({color:0x673468,transparent:true,opacity:.2}));
   shade.rotation.x=-Math.PI/2;
   scene.add(rig.root,shade);
-  return {rig,shade,species,lead:4.9+i*3.2,distance:4.9+i*3.2,boop:0};
+  return {rig,shade,species,lead:4.9+i*3.2,distance:4.9+i*3.2,boop:0,chew:0,tease:0,lastTap:-10};
 });
 let crouch=0,time=0,s=0,offset=0,lane=0,height=0,vy=0,slide=0,joy=0,region=-1;
-let paused=reduced.matches;
+const pace=paceControl(()=>audio.unlock());
+const ball=new T.Mesh(sphere,new T.MeshStandardMaterial({color:0xffae24,roughness:.24}));
+ball.scale.setScalar(.37);
+const stripe=new T.Mesh(new T.TorusGeometry(.96,.11,8,24),new T.MeshBasicMaterial({color:0xfff9df}));
+ball.add(stripe);
+const snack=createTreat3D('star_cookie');
+scene.add(ball,snack);
+ball.visible=snack.visible=false;
+let catchTime=0,feed=0,gameTime=4,game=0,bubbleTime=0,rest=0;
+let receiver=friends[0];
+const throwStart=new T.Vector3();
+const near=new T.Vector3();
+const face=new T.Vector3();
+function throwSnack(){
+  receiver=friends.reduce((a,b)=>a.distance<b.distance?a:b);
+  throwStart.set(offset,camera.position.y-.28,-.7);
+  feed=.66;
+  snack.visible=true;
+}
+function activities(dt:number){
+  // Games continue when the path stops, including on reduced-motion devices.
+  gameTime-=dt;
+  if(gameTime<=0 && !catchTime){
+    game=(game+1+Math.floor(Math.random()*3))%4;
+    gameTime=8+Math.random()*6;
+    bubbleTime=0;
+    audio.react((['curious','sneaky','chase','dance'] as const)[game]);
+  }
+  const leader=friends.reduce((a,b)=>a.distance<b.distance?a:b);
+  if(game===0 && gameTime<.35 && gameTime+dt>=.35){
+    const buddy=friends.find(f=>f.lead===4.9+3.2);
+    if(buddy){
+      [leader.lead,buddy.lead]=[buddy.lead,leader.lead];
+      buddy.boop=.94;
+      fx.spawnBurst(buddy.rig.root.position,5,'heart');
+    }
+  }
+  if(game===1){
+    bubbleTime-=dt;
+    if(bubbleTime<=0){
+      bubbleTime=.47;
+      const p=leader.rig.root.position;
+      fx.spawnBubble(p.x,p.y+.35,p.z+.65,.27+Math.random()*.21);
+    }
+  }
+  if(game===2 || catchTime>0){
+    ball.visible=true;
+    const t=catchTime>0?catchTime/1.45:.5+.46*Math.sin(time*2.55);
+    near.set(offset+.42,1.28,-1.75);
+    ball.position.copy(leader.rig.root.position).lerp(near,t);
+    ball.position.y+=.2+.84*Math.sin(t*Math.PI);
+    ball.rotation.y+=dt*4;
+    ball.rotation.z+=dt*2;
+    if(catchTime>0){
+      catchTime=Math.max(0,catchTime-dt);
+      if(!catchTime){
+        leader.boop=.84;
+        fx.spawnBurst(leader.rig.root.position,6,'star');
+      }
+    }
+  }else ball.visible=false;
+  if(feed>0){
+    feed=Math.max(0,feed-dt);
+    const progress=1-feed/.66;
+    face.copy(receiver.rig.root.position);
+    face.z+=.35;
+    snack.position.lerpVectors(throwStart,face,progress);
+    snack.position.y+=.67*Math.sin(progress*Math.PI);
+    snack.rotation.y=time*5;
+    if(!feed){
+      snack.visible=false;
+      receiver.chew=.85;
+      joy=.85;
+      fx.spawnBurst(face,6,'heart');
+      audio.playChomp();
+    }
+  }
+}
+
 function jump(speed:number){
   if(height<=.01){vy=speed;slide=0}
 }
@@ -170,9 +267,22 @@ const ray=new T.Raycaster();
 function tap(x:number,y:number){
   ray.setFromCamera(new T.Vector2(x/innerWidth*2-1,1-y/innerHeight*2),camera);
   const hit=friends.map(f=>({f,d:ray.intersectObject(f.rig.root,true)[0]?.distance??Infinity})).sort((a,b)=>a.d-b.d)[0];
-  if(hit.d<24){
+  const ballHit=ball.visible?ray.intersectObject(ball,true)[0]?.distance??Infinity:Infinity;
+  const bubble=fx.bubbles.map((b,i)=>({i,d:ray.intersectObject(b.mesh)[0]?.distance??Infinity}))
+    .sort((a,b)=>a.d-b.d)[0];
+  if(bubble && bubble.d<Math.min(hit.d,ballHit)){
+    fx.popBubble(bubble.i);audio.playPop();joy=.62;
+  }else if(ballHit<hit.d){
+    catchTime=1.45;
+    audio.playBoing();
+  }else if(hit.d<24){
     const f=hit.f;
-    audio.react(f.boop>0?'grumpy':'dance');
+    if(time-f.lastTap<2.5){
+      // Twice-tagged pets turn around, come close, then blow bubbles back.
+      f.tease=2.4;
+      audio.react('grumpy');
+    }else audio.react('dance');
+    f.lastTap=time;
     if(f.boop<=0){
       const friend=friends.find(other=>other.lead===(f.lead===4.9?4.9+3.2:4.9));
       if(friend)[friend.lead,f.lead]=[f.lead,friend.lead];
@@ -180,28 +290,35 @@ function tap(x:number,y:number){
     f.boop=1.1;
     fx.spawnBurst(f.rig.root.position,6,'heart');
     audio.playGiggle();
-  }else paused=!paused;
+  }else if(!feed)throwSnack();
 }
-let pointer:number|null=null,x=0,y=0;
+let pointer:number|null=null,x=0,y=0,start=0;
 canvas.onpointerdown=e=>{
   if(pointer!==null)return;
-  audio.unlock();pointer=e.pointerId;x=e.clientX;y=e.clientY;
+  start=performance.now();pace.hold();audio.unlock();pointer=e.pointerId;x=e.clientX;y=e.clientY;
   canvas.setPointerCapture(pointer);
 };
 function input(e:PointerEvent){
   if(pointer!==e.pointerId)return;
+  if(performance.now()-start>=260){
+    if(e.type==='pointerup'){pointer=null;pace.release()}
+    return;
+  }
   const action=gesture(e.clientX-x,e.clientY-y);
   if(action==='tap' && e.type==='pointermove')return;
-  pointer=null;
+  pointer=null;pace.release();
   if(action==='tap'){tap(x,y);return}
-  paused=false;
+
   if(action==='jump')jump(6.9);
   if(action==='slide'){slide=.85;vy=Math.min(vy,-5)}
   if(action==='left')lane=Math.max(-1,lane-1);
   if(action==='right')lane=Math.min(1,lane+1);
 }
 canvas.onpointermove=canvas.onpointerup=input;
-canvas.onpointercancel=canvas.onlostpointercapture=()=>pointer=null;
+function cancel(){pointer=null;pace.release()}
+canvas.onpointercancel=canvas.onlostpointercapture=e=>{if(e.pointerId===pointer)cancel()};
+window.addEventListener('blur',cancel);
+canvas.oncontextmenu=e=>e.preventDefault();
 document.onvisibilitychange=()=>{
   if(document.hidden)audio.suspend();else audio.resume();
 };
@@ -210,7 +327,7 @@ window.addEventListener('keydown',e=>{
   if(e.key==='ArrowRight')lane=Math.min(1,lane+1);
   if(e.key==='ArrowUp')jump(6.9);
   if(e.key==='ArrowDown')slide=.85;
-  if(e.key===' ')paused=!paused;
+
   if(e.key==='m')audio.toggleMute();
 });
 // A tagged leader swaps places with a friend, who comes up beside them.
@@ -218,7 +335,8 @@ let last=performance.now();
 function frame(now:number){
   const dt=Math.min(.08,(now-last)/1000);
   last=now;time+=dt;
-  if(!paused)s+=dt*(reduced.matches?3.5:5.4+.85*Math.sin(s*.033));
+  rest+=((pace.stopped?1:0)-rest)*(1-Math.exp(-3*dt));
+  if(!pace.stopped)s+=dt*(reduced.matches?3.1:4.65+.55*Math.sin(s*.033));
   offset+=(lane*laneWidth-offset)*(1-Math.exp(-12*dt));
   slide=Math.max(0,slide-dt);joy=Math.max(0,joy-dt);
   vy-=17*dt;height=Math.max(0,height+vy*dt);
@@ -236,26 +354,50 @@ function frame(now:number){
   friends.forEach((f,i)=>{
     const {rig,lead,shade}=f;
     f.boop=Math.max(0,f.boop-dt);
-    f.distance+=(lead-f.distance)*(1-Math.exp(-2.3*dt));
+    f.chew=Math.max(0,f.chew-dt);
+    const rank=Math.round((lead-4.9)/3.2);
+    const gather=3.25+rank*1.38;
+    f.tease=Math.max(0,f.tease-dt);
+    const peek=Math.sin(Math.PI*f.tease/2.4);
+    const tag=game===0 && rank<2;
+    const angle=time*1.72+rank*Math.PI;
+    const formation=tag?5.5+Math.cos(angle)*1.43:lead+(gather-lead)*rest;
+    const target=formation+(2.15-formation)*peek;
+    f.distance+=(target-f.distance)*(1-Math.exp(-2.3*dt));
     const gap=f.distance+.69*Math.sin(time*1.2+i)+Math.sin(f.boop*2.85)*2.2;
     const at=s+gap;
-    const side=1.52*Math.sin(time*.76+i*2.1);
+    const parade=game===3;
+    const wander=1.52*Math.sin(time*(.61+i*.046)+i*2.1);
+    const close=rank===0?0:(rank%2?1:-1)*1.18;
+    const normalSide=(parade?.9*Math.sin(time*3-rank*.75):wander)*(1-rest)+rest*(close+offset*.7);
+    const side=(tag?1.35*Math.sin(angle):normalSide)*(1-peek)+offset*peek;
     const px=route.x(at)-route.x(s)+side,ground=route.y(at)-route.y(s);
-    const hop=Math.abs(Math.sin(time*5.2+i));
-    const size=f.distance<6?.63:.73;
-    const lift=.32*hop+1.5*Math.sin(f.boop*2.85);
+    const hop=Math.abs(Math.sin(parade?time*6.28-rank*.78:time*(4.3+i*.27)+i));
+    const size=.635+.012*i;
+    const lift=(parade?.56:.31-.19*rest)*hop+1.5*Math.sin(f.boop*2.85);
     rig.root.position.set(px,ground+size*.92+lift,-gap);
     rig.root.scale.set(size,size*(.92+.11*hop+.07*beat.beatPulse),size);
     rig.root.rotation.y=Math.atan2(offset-px,gap)+.2*Math.sin(time*3+i);
+    if(tag && !f.tease)rig.root.rotation.y+=.82*Math.cos(angle);
+    if(f.tease<1.05 && f.tease+dt>=1.05){
+      for(const dir of [-1,0,1])fx.spawnBubble(px+dir*.53,ground+1.1,-gap+.75,.27);
+      fx.spawnBurst(rig.root.position,4,'heart');
+      audio.playGiggle();
+    }
     rig.root.rotation.z=.13*Math.sin(time*5.2+i)+f.boop*5.71;
     rig.ears.forEach((ear,j)=>ear.rotation.z=(j?1:-1)*(.18+.18*hop));
-    setPetMood3D(rig,f.boop?'boop':joy?'happy':'chill',(time+i)%3.8<.11,f.species==='duck');
+    rig.wings.forEach((w,j)=>w.rotation.z=(j?1:-1)*(.1+.45*hop));
+    if(rig.tail)rig.tail.rotation.y=.65*Math.sin(time*7+i);
+    rig.tentacles.forEach((t,j)=>t.rotation.x=Math.sin(time*6+j)*.36);
+    rig.gills.forEach((g,j)=>g.rotation.y=Math.sin(time*7+j)*.24);
+    setPetMood3D(rig,f.chew?'chomp':f.boop?'boop':joy||parade||f.tease?'happy':'chill',(time+i)%3.8<.11,f.species==='duck');
     shade.position.set(px,ground+.05,-gap);
     shade.scale.set(size,size*.68,1);
   });
   crouch+=((slide>0?.93:0)-crouch)*(1-Math.exp(-17*dt));
   camera.position.set(offset,1.83+height-crouch,0);
   camera.lookAt(route.x(s+8)-route.x(s)+offset*.62,route.y(s+8)-route.y(s)+.39+height*.72,-8);
+  activities(dt);
   fx.update(time,beat.beatPulse);
   renderer.render(scene,camera);
   requestAnimationFrame(frame);

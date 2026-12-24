@@ -34,7 +34,7 @@ test('a tap scores from rest at different frame rates',()=>{
     }
   }
 });
-test('hold crosses the rim, cancellation stops walking, quick tap stays put',t=>{
+test('islands run automatically, hold stops and cancellation releases',t=>{
   const events={},camera=new THREE.PerspectiveCamera();
   globalThis.window={addEventListener(){}};
   let now=0,taps=0,crossings=0;
@@ -43,12 +43,11 @@ test('hold crosses the rim, cancellation stops walking, quick tap stays put',t=>
   const e={pointerId:1,clientX:0,clientY:0};
   events.pointerdown(e);events.pointerup(e);
   events.pointerdown(e);now=300;
+  move(.05);
+  assert.equal(camera.position.length(),0);
+  events.pointercancel();
   for(let i=0;i<120;i++)move(1/60);
   assert.equal(crossings,1);
-  events.pointercancel();
-  const before=camera.position.clone();
-  move(.05);
-  assert.deepEqual(camera.position,before);
   assert.equal(taps,1);
   delete globalThis.window;
 });

@@ -29,3 +29,19 @@ test('a missed obstacle always has a playful recovery',()=>{
   assert.equal(contact('canopy',0,false),'squish');
   assert.equal(contact('fruit',0,false),'collect');
 });
+
+import {movement} from './src/motion.ts';
+test('hold stops immediately and release respects a persistent stop',()=>{
+  const pace=movement();
+  assert.equal(pace.stopped,false);
+  pace.hold();
+  assert.equal(pace.stopped,true);
+  pace.release();
+  assert.equal(pace.stopped,false);
+  pace.toggle();
+  pace.hold();pace.release();
+  assert.equal(pace.stopped,true);
+  pace.toggle();
+  assert.equal(pace.stopped,false);
+  assert.equal(movement(true).stopped,true);
+});

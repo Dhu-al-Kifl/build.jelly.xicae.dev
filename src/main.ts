@@ -1,3 +1,4 @@
+import { paceControl } from './motion';
 import { roam } from './roam';
 const walk=!new URLSearchParams(location.search).has('classic');
 import { playground } from './islands';
@@ -426,19 +427,6 @@ function toNDC(clientX: number, clientY: number) {
   pointerNormY = ndc.y;
 }
 
-function tryFullscreen() {
-  const el = document.documentElement as HTMLElement & {
-    webkitRequestFullscreen?: () => Promise<void> | void;
-  };
-  if (document.fullscreenElement) return;
-  try {
-    if (el.requestFullscreen) el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
-    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
-  } catch {
-    // ignore unsupported browsers
-  }
-}
-
 function triggerFiesta3D() {
   audio.playBloomChord();
   puddingState.wobbleVel += 0.45;
@@ -470,10 +458,11 @@ canvas.addEventListener('pointerdown',e=>{
   idleSeconds=0;
   holding=true;
   audio.unlock();
-  tryFullscreen();
+
   if(!walk)tap(e);
 });
-const move=walk?roam(canvas,camera,nextIsland,tap):null;
+const pace=walk?paceControl(()=>audio.unlock()):null;
+const move=walk?roam(canvas,camera,nextIsland,tap,()=>!!pace?.parked):null;
 function tap(e:PointerEvent){
   toNDC(e.clientX, e.clientY);
 
