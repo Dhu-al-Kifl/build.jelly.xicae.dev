@@ -45,3 +45,19 @@ test('hold stops immediately and release respects a persistent stop',()=>{
   assert.equal(pace.stopped,false);
   assert.equal(movement(true).stopped,true);
 });
+import {transition,passLead} from './src/trail.ts'
+test('skies transition smoothly across biome boundaries',()=>{
+  for(let n=1;n<60;n++){
+    const s=n*9*length;
+    assert.deepEqual(transition(s),{from:n-1,to:n,mix:.5});
+    assert.equal(transition(s-15).mix,0);
+    assert.equal(transition(s+15).mix,1);
+  }
+});
+test('each pet can lead without losing or duplicating positions',()=>{
+  const pets=Array.from({length:7},(_,lead)=>({lead}));
+  for(let i=1;i<7;i++){
+    assert.equal(passLead(pets,(i-.5)/6),pets[i]);
+    assert.deepEqual(pets.map(p=>p.lead).sort(),[0,1,2,3,4,5,6]);
+  }
+});

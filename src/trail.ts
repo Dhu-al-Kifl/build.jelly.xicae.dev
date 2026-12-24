@@ -40,3 +40,21 @@ export function contact(kind:string,height:number,low:boolean){
   if(kind==='spring')return height>.65?'clear':'bounce';
   return low?'clear':'squish';
 }
+
+// Blend around a boundary even when the path is stopped midway through it.
+export function transition(s:number){
+  const span=length*9;
+  const next=Math.floor((s+15)/span);
+  const t=Math.min(1,Math.max(0,(s-next*span+15)/30));
+  return {from:Math.max(0,next-1),to:next,mix:t*t*(3-2*t)};
+}
+
+export function passLead<T extends {lead:number}>(pets:T[],choice:number){
+  const first=pets.reduce((a,b)=>a.lead<b.lead?a:b);
+  const waiting=pets.filter(p=>p!==first);
+  if(!waiting.length)return first;
+  const challenger=waiting[Math.floor(choice*waiting.length)];
+  // Exchange existing positions, keeping one pet in each slot.
+  [first.lead,challenger.lead]=[challenger.lead,first.lead];
+  return challenger;
+}

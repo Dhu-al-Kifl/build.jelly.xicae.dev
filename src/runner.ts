@@ -4,7 +4,7 @@ import {CalmAudio} from './audio';
 import {createPet3D,createSkyTexture,createTreat3D,setPetMood3D} from './models';
 import {THEMES_3D as themes} from './themes';
 import {FxManager3D} from './fx';
-import {trail,length,laneWidth,gesture,contact} from './trail';
+import {passLead,transition,trail,length,laneWidth,gesture,contact} from './trail';
 
 const canvas=document.querySelector('canvas')!;
 const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false});
@@ -14,10 +14,33 @@ const scene=new T.Scene(),fx=new FxManager3D(scene),audio=new CalmAudio();
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const fog=new T.Fog(themes[0].fogColor,14,60);
 scene.fog=fog;
-const skies=themes.map(createSkyTexture);
+const skies=themes.map(t=>createSkyTexture(t).image as HTMLCanvasElement);
+const gradient=document.createElement('canvas');
+gradient.width=4;gradient.height=512;
+const brush=gradient.getContext('2d')!;
+const sky=new T.CanvasTexture(gradient);
+sky.colorSpace=T.SRGBColorSpace;
+scene.background=sky;
+let previousSky=-1;
+const ambient=new T.HemisphereLight();
+const targetColor=new T.Color();
+function daylight(distance:number){
+  const {from,to,mix}=transition(distance);
+  const step=Math.round(mix*90);
+  if(previousSky===to*100+step)return;
+  previousSky=to*100+step;
+  const a=route.world(from),b=route.world(to);
+  brush.globalAlpha=1;brush.drawImage(skies[a],0,0);
+  brush.globalAlpha=step/90;brush.drawImage(skies[b],0,0);
+  sky.needsUpdate=true;
+  for(const [light,key] of [[fog.color,'fogColor'],[ambient.color,'hemiSky'],[ambient.groundColor,'hemiGround'],[sun.color,'keyColor']] as const){
+    light.setHex(themes[a][key]).lerp(targetColor.setHex(themes[b][key]),mix);
+  }
+  ambient.intensity=1.7;
+}
 const sun=new T.DirectionalLight(0xfff2d9,1.85);
 sun.position.set(5,10,6);
-scene.add(new T.HemisphereLight(0xfffaff,0xffd5ef,1.7),sun);
+scene.add(ambient,sun);
 function fit(){
   renderer.setSize(innerWidth,innerHeight,false);
   camera.aspect=innerWidth/innerHeight;
@@ -178,7 +201,7 @@ const friends=cast.map((species,i)=>{
   const shade=new T.Mesh(new T.CircleGeometry(1,18),new T.MeshBasicMaterial({color:0x673468,transparent:true,opacity:.2}));
   shade.rotation.x=-Math.PI/2;
   scene.add(rig.root,shade);
-  return {rig,shade,species,lead:4.9+i*3.2,distance:4.9+i*3.2,boop:0,chew:0,tease:0,lastTap:-10};
+  return {rig,shade,species,lead:4.9+i*3.2,distance:4.9+i*3.2,side:0,boop:0,chew:0,tease:0,lastTap:-10};
 });
 let crouch=0,time=0,s=0,offset=0,lane=0,height=0,vy=0,slide=0,joy=0,region=-1;
 const pace=paceControl(()=>audio.unlock());
@@ -211,9 +234,9 @@ function activities(dt:number){
   }
   const leader=friends.reduce((a,b)=>a.distance<b.distance?a:b);
   if(game===0 && gameTime<.35 && gameTime+dt>=.35){
-    const buddy=friends.find(f=>f.lead===4.9+3.2);
+    const buddy=passLead(friends,Math.random());
     if(buddy){
-      [leader.lead,buddy.lead]=[buddy.lead,leader.lead];
+
       buddy.boop=.94;
       fx.spawnBurst(buddy.rig.root.position,5,'heart');
     }
@@ -320,7 +343,7 @@ canvas.onpointercancel=canvas.onlostpointercapture=e=>{if(e.pointerId===pointer)
 window.addEventListener('blur',cancel);
 canvas.oncontextmenu=e=>e.preventDefault();
 document.onvisibilitychange=()=>{
-  if(document.hidden)audio.suspend();else audio.resume();
+  if(document.hidden){cancel();audio.suspend()}else{last=performance.now();audio.resume()}
 };
 window.addEventListener('keydown',e=>{
   if(e.key==='ArrowLeft')lane=Math.max(-1,lane-1);
@@ -331,7 +354,7 @@ window.addEventListener('keydown',e=>{
   if(e.key==='m')audio.toggleMute();
 });
 // A tagged leader swaps places with a friend, who comes up beside them.
-let last=performance.now();
+let last=performance.now(),elapsed=0;
 function frame(now:number){
   const dt=Math.min(.08,(now-last)/1000);
   last=now;time+=dt;
@@ -346,9 +369,10 @@ function frame(now:number){
   if(next!==region){
     region=next;
     const b=route.world(region);
-    scene.background=skies[b];fog.color.setHex(themes[b].fogColor);
+
     audio.react((['dance','chase','sneaky','dash'] as const)[b]);
   }
+  daylight(s);
   for(let n=index-1;n<index+8;n++)sections[(n+9)%9](n,s);
   const beat=audio.getBeatState();
   friends.forEach((f,i)=>{
@@ -370,15 +394,23 @@ function frame(now:number){
     const wander=1.52*Math.sin(time*(.61+i*.046)+i*2.1);
     const close=rank===0?0:(rank%2?1:-1)*1.18;
     const normalSide=(parade?.9*Math.sin(time*3-rank*.75):wander)*(1-rest)+rest*(close+offset*.7);
-    const side=(tag?1.35*Math.sin(angle):normalSide)*(1-peek)+offset*peek;
+    const aim=(tag?1.35*Math.sin(angle):normalSide)*(1-peek)+offset*peek;
+    f.side+=(aim-f.side)*(1-Math.exp(-7*dt));
+    const side=f.side;
     const px=route.x(at)-route.x(s)+side,ground=route.y(at)-route.y(s);
     const hop=Math.abs(Math.sin(parade?time*6.28-rank*.78:time*(4.3+i*.27)+i));
+    // Keep the character on the local slope while it springs over a trail toy.
+    const row=Math.floor((at-1)/length);
+    const clearance=Math.abs(at-(row*length+7));
+    const toy=route.piece(row);
+    const over=toy.kind!=='fruit' && Math.abs(toy.lane*laneWidth-side)<1.1
+      ? 1-T.MathUtils.smoothstep(clearance,0,2.3) : 0;
     const size=.635+.012*i;
-    const lift=(parade?.56:.31-.19*rest)*hop+1.5*Math.sin(f.boop*2.85);
+    const lift=over*(toy.kind==='spring'?1:1.75)+(parade?.56:.31-.19*rest)*hop+1.5*Math.sin(f.boop*2.85);
     rig.root.position.set(px,ground+size*.92+lift,-gap);
     rig.root.scale.set(size,size*(.92+.11*hop+.07*beat.beatPulse),size);
-    rig.root.rotation.y=Math.atan2(offset-px,gap)+.2*Math.sin(time*3+i);
-    if(tag && !f.tease)rig.root.rotation.y+=.82*Math.cos(angle);
+    const heading=Math.atan2(offset-px,gap)+.2*Math.sin(time*3+i)+(tag&&!f.tease?.82*Math.cos(angle):0);
+    rig.root.rotation.y+=(heading-rig.root.rotation.y)*(1-Math.exp(-8*dt));
     if(f.tease<1.05 && f.tease+dt>=1.05){
       for(const dir of [-1,0,1])fx.spawnBubble(px+dir*.53,ground+1.1,-gap+.75,.27);
       fx.spawnBurst(rig.root.position,4,'heart');
@@ -398,7 +430,12 @@ function frame(now:number){
   camera.position.set(offset,1.83+height-crouch,0);
   camera.lookAt(route.x(s+8)-route.x(s)+offset*.62,route.y(s+8)-route.y(s)+.39+height*.72,-8);
   activities(dt);
-  fx.update(time,beat.beatPulse);
+  // Keep the existing particle simulation at its intended pace on 60/90/120Hz phones.
+  elapsed+=dt;
+  while(elapsed>=1/60){
+    fx.update(time,beat.beatPulse);
+    elapsed-=1/60;
+  }
   renderer.render(scene,camera);
   requestAnimationFrame(frame);
 }
