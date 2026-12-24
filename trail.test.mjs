@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {length,trail,gesture,contact} from './src/trail.ts';
+
+test('100,000 sections stay connected, bounded and repeatable',()=>{
+  const a=trail(721),b=trail(721);
+  for(let n=0;n<100000;n++){
+    const end=n*length+length;
+    for(const fn of [a.x,a.y]){
+      assert.equal(fn(end),fn((n+1)*length));
+      assert.ok(Math.abs(fn(end)-fn(end-.01))<.008);
+      assert.ok(Math.abs(fn(end))<9);
+    }
+    const p=a.piece(n);
+    assert.equal(p.kind,b.piece(n).kind);
+    assert.ok([-1,0,1].includes(p.lane));
+    if(n%9===0)assert.notEqual(p.biome,a.piece(n-1).biome);
+    assert.equal(new Set(Array.from({length:9},(_,i)=>(n+i+8)%9)).size,9);
+  }
+});
+test('swipes separate jumping, sliding, lane changes and taps',()=>{
+  assert.deepEqual([[2,4],[34,2],[-51,3],[6,-32],[0,49]].map(a=>gesture(...a)),
+    ['tap','right','left','jump','slide']);
+});
+test('a missed obstacle always has a playful recovery',()=>{
+  assert.equal(contact('spring',0,false),'bounce');
+  assert.equal(contact('spring',1,false),'clear');
+  assert.equal(contact('canopy',0,true),'clear');
+  assert.equal(contact('canopy',0,false),'squish');
+  assert.equal(contact('fruit',0,false),'collect');
+});
