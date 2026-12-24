@@ -1,3 +1,4 @@
+import {chase,chasePosition,lap,paceStep} from './chase';
 import {album,rally,species as speciesList} from './rally';
 import {paceControl} from './motion';
 import * as T from 'three';
@@ -312,18 +313,26 @@ function throwSnack(){
   feed=.66;
   snack.visible=true;
 }
+let chaseClock=0,mirror=1,boost=0,speed=4.65;
+let firstChase=true;
 function activities(dt:number){
   // Games continue when the path stops, including on reduced-motion devices.
   gameTime-=dt;
   if(gameTime<=0 && (game!==2 || volley.flight==='offer' && !volley.hits && volley.progress<.1)){
-    game=(game+1+Math.floor(Math.random()*3))%4;
+    game=firstChase?0:(game+1+Math.floor(Math.random()*3))%4;
+    firstChase=false;
     gameTime=8+Math.random()*6;
+    if(game===0){
+      chaseClock=0;mirror=Math.random()<.5?-1:1;
+      boost=1.45+Math.random()*.9;
+      gameTime=2*lap;
+    }
     if(game===2){
       partner=friends.reduce((a,b)=>a.distance<b.distance?a:b);
       volley.reset();targetReady=false;
     }
     bubbleTime=0;
-    audio.react((['curious','sneaky','chase','dance'] as const)[game]);
+    audio.react((['dash','sneaky','chase','dance'] as const)[game]);
   }
   const leader=friends.reduce((a,b)=>a.distance<b.distance?a:b);
   if(game===0 && gameTime<.35 && gameTime+dt>=.35){
@@ -442,7 +451,12 @@ function frame(now:number){
   const dt=Math.min(.08,(now-last)/1000);
   last=now;time+=dt;
   rest+=((pace.stopped?1:0)-rest)*(1-Math.exp(-3*dt));
-  if(!pace.stopped)s+=dt*(reduced.matches?3.1:4.65+.55*Math.sin(s*.033));
+  const chasing=game===0&&!reduced.matches;
+  if(chasing)chaseClock+=dt;
+  const cue=chase(chaseClock);
+  const burst=chasing?boost*cue.dash-.63*cue.wind-.82*cue.skid:0;
+  speed=paceStep(speed,dt,s,burst,pace.stopped,reduced.matches);
+  s+=speed*dt;
   offset+=(lane*laneWidth-offset)*(1-Math.exp(-12*dt));
   slide=Math.max(0,slide-dt);joy=Math.max(0,joy-dt);
   vy-=17*dt;height=Math.max(0,height+vy*dt);
@@ -466,20 +480,22 @@ function frame(now:number){
     const gather=3.25+rank*1.38;
     f.tease=Math.max(0,f.tease-dt);
     const peek=Math.sin(Math.PI*f.tease/2.4);
-    const tag=game===0 && rank<2;
-    const angle=time*1.72+rank*Math.PI;
+    const race=chasing && rank<2?chasePosition(chaseClock,rank,mirror):null;
+    const brake=race?.it?cue.skid:0;
+    const squash=race?.it?.33*cue.wind+.24*brake:0;
+    const leap=race&&!race.it?cue.hop:0;
     const catching=game===2 && f===partner;
-    const formation=catching?4.65:tag?5.5+Math.cos(angle)*1.43:lead+(gather-lead)*rest;
+    const formation=catching?4.65:race?race.distance:lead+(gather-lead)*rest;
     const target=formation+(2.15-formation)*peek;
-    f.distance+=(target-f.distance)*(1-Math.exp(-2.3*dt));
-    const gap=f.distance+.69*Math.sin(time*1.2+i)+Math.sin(f.boop*2.85)*2.2;
+    f.distance+=(target-f.distance)*(1-Math.exp(-(race?9:2.3)*dt));
+    const gap=f.distance+(race?.09:.69)*Math.sin(time*1.2+i)+Math.sin(f.boop*2.85)*2.2;
     const at=s+gap;
     const parade=game===3;
     const wander=1.52*Math.sin(time*(.61+i*.046)+i*2.1);
     const close=rank===0?0:(rank%2?1:-1)*1.18;
     const normalSide=(parade?.9*Math.sin(time*3-rank*.75):wander)*(1-rest)+rest*(close+offset*.7);
     const waiting=game===2 && !catching && rank<2;
-    const position=catching ? .38*Math.sin(time)+offset*.72 : waiting ? (i%2?1.65:-1.65) : tag ? 1.35*Math.sin(angle) : normalSide;
+    const position=catching ? .38*Math.sin(time)+offset*.72 : waiting ? (i%2?1.65:-1.65) : race ? race.side+offset*.62 : normalSide;
     const aim=position*(1-peek)+offset*peek;
     f.side+=(aim-f.side)*(1-Math.exp(-7*dt));
     const side=f.side;
@@ -488,7 +504,7 @@ function frame(now:number){
     f.flower.visible=earned || (catching && volley.hits>0);
     f.flower.scale.setScalar(earned?1:.29*volley.hits);
     const px=route.x(at)-route.x(s)+side,ground=route.y(at)-route.y(s);
-    const hop=Math.abs(Math.sin(parade?time*6.28-rank*.78:time*(4.3+i*.27)+i));
+    const hop=race ? Math.abs(Math.sin(chaseClock*10+rank))*(1-brake):Math.abs(Math.sin(parade?time*6.28-rank*.78:time*(4.3+i*.27)+i));
     // Keep the character on the local slope while it springs over a trail toy.
     const row=Math.floor((at-1)/length);
     const clearance=Math.abs(at-(row*length+7));
@@ -496,23 +512,28 @@ function frame(now:number){
     const over=toy.kind!=='fruit' && Math.abs(toy.lane*laneWidth-side)<1.1
       ? 1-T.MathUtils.smoothstep(clearance,0,2.3) : 0;
     const size=.635+.012*i;
-    const lift=over*(toy.kind==='spring'?1:1.75)+(parade?.56:.31-.19*rest)*hop+1.5*Math.sin(f.boop*2.85);
+    const lift=leap*1.18-size*squash*.8+over*(toy.kind==='spring'?1:1.75)+(parade?.56:.31-.19*rest)*hop+1.5*Math.sin(f.boop*2.85);
     rig.root.position.set(px,ground+size*.92+lift,-gap);
-    rig.root.scale.set(size,size*(.92+.11*hop+.07*beat.beatPulse),size);
-    const heading=Math.atan2(offset-px,gap)+.2*Math.sin(time*3+i)+(tag&&!f.tease?.82*Math.cos(angle):0);
+    rig.root.scale.set(size*(1+squash*.64),size*(.92+.11*hop+.07*beat.beatPulse-squash+.13*leap),size);
+    if(race?.it&&cue.phase>=2.94&&cue.phase-dt<2.94){
+      fx.spawnRing(new T.Vector3(px,ground+.06,-gap),0xfff0ba,true);
+      fx.spawnBurst(rig.root.position,5,'star');
+      audio.playBoing();
+    }
+    const heading=Math.atan2(offset-px,gap)+.2*Math.sin(time*3+i)+(race?.lean||0);
     rig.root.rotation.y+=(heading-rig.root.rotation.y)*(1-Math.exp(-8*dt));
     if(f.tease<1.05 && f.tease+dt>=1.05){
       for(const dir of [-1,0,1])fx.spawnBubble(px+dir*.53,ground+1.1,-gap+.75,.27);
       fx.spawnBurst(rig.root.position,4,'heart');
       audio.playGiggle();
     }
-    rig.root.rotation.z=.13*Math.sin(time*5.2+i)+f.boop*5.71;
-    rig.ears.forEach((ear,j)=>ear.rotation.z=(j?1:-1)*(.18+.18*hop));
+    rig.root.rotation.z=(race?.lean||0)+.13*Math.sin(time*5.2+i)+f.boop*5.71;
+    rig.ears.forEach((ear,j)=>ear.rotation.z=(j?1:-1)*(.18+.18*hop+.72*brake));
     rig.wings.forEach((w,j)=>w.rotation.z=(j?1:-1)*(.1+.45*hop));
     if(rig.tail)rig.tail.rotation.y=.65*Math.sin(time*7+i);
     rig.tentacles.forEach((t,j)=>t.rotation.x=Math.sin(time*6+j)*.36);
     rig.gills.forEach((g,j)=>g.rotation.y=Math.sin(time*7+j)*.24);
-    setPetMood3D(rig,f.chew?'chomp':f.boop?'boop':joy||parade||f.tease?'happy':'chill',(time+i)%3.8<.11,f.species==='duck');
+    setPetMood3D(rig,f.chew?'chomp':f.boop||brake>.22?'boop':joy||parade||f.tease||leap>.1?'happy':'chill',(time+i)%3.8<.11,f.species==='duck');
     shade.position.set(px,ground+.05,-gap);
     shade.scale.set(size,size*.68,1);
   });
