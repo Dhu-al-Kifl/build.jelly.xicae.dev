@@ -1,3 +1,4 @@
+import {album,rally,species as speciesList} from './rally';
 import {paceControl} from './motion';
 import * as T from 'three';
 import {CalmAudio} from './audio';
@@ -195,27 +196,115 @@ function section(){
 }
 
 const sections=Array.from({length:9},section);
-const cast=['bunny','axolotl','kitty','duck','bear','octo','sheep'] as const;
+const memories=album();
+const cast=[memories.buddy,...speciesList.filter(s=>s!==memories.buddy)];
+const blossomColors=[0xff5898,0xffa351,0x8063f6,0x4bcfbd,0xff7262,0x6cbfff,0xed74ff];
+const centerMaterial=new T.MeshStandardMaterial({color:0xffdd64});
 const friends=cast.map((species,i)=>{
-  const rig=createPet3D(species,themes[0].petColors[i]);
+  const rig=createPet3D(species,themes[0].petColors[speciesList.indexOf(species)]);
   const shade=new T.Mesh(new T.CircleGeometry(1,18),new T.MeshBasicMaterial({color:0x673468,transparent:true,opacity:.2}));
   shade.rotation.x=-Math.PI/2;
   scene.add(rig.root,shade);
-  return {rig,shade,species,lead:4.9+i*3.2,distance:4.9+i*3.2,side:0,boop:0,chew:0,tease:0,lastTap:-10};
+  const flower=new T.Group();
+  const petalMaterial=new T.MeshStandardMaterial({color:blossomColors[speciesList.indexOf(species)]});
+  for(let j=0;j<6;j++){
+    const petal=new T.Mesh(sphere,j===5?centerMaterial:petalMaterial);
+    const angle=j*Math.PI*.4;
+    if(j<5)petal.position.set(.2*Math.sin(angle),.2*Math.cos(angle),0);
+    else petal.position.z=.11;
+    petal.scale.set(.145,.145,.095);
+    flower.add(petal);
+  }
+  flower.position.set(.68,.85,.68);
+  flower.visible=memories.flowers.has(species);
+  rig.root.add(flower);
+  return {rig,shade,species,flower,lead:4.9+i*3.2,distance:4.9+i*3.2,side:0,boop:0,chew:0,tease:0,lastTap:-10};
 });
 let crouch=0,time=0,s=0,offset=0,lane=0,height=0,vy=0,slide=0,joy=0,region=-1;
 const pace=paceControl(()=>audio.unlock());
 const ball=new T.Mesh(sphere,new T.MeshStandardMaterial({color:0xffae24,roughness:.24}));
-ball.scale.setScalar(.37);
+ball.scale.setScalar(.31);
 const stripe=new T.Mesh(new T.TorusGeometry(.96,.11,8,24),new T.MeshBasicMaterial({color:0xfff9df}));
 ball.add(stripe);
 const snack=createTreat3D('star_cookie');
 scene.add(ball,snack);
 ball.visible=snack.visible=false;
-let catchTime=0,feed=0,gameTime=4,game=0,bubbleTime=0,rest=0;
+let feed=0,gameTime=10,game=2,bubbleTime=0,rest=0;
 let receiver=friends[0];
 const throwStart=new T.Vector3();
-const near=new T.Vector3();
+const volley=rally();
+let partner=friends[0],shot=0;
+const launch=new T.Vector3(),target=new T.Vector3(),turn=new T.Vector3();
+const toward=new T.Vector3(),right=new T.Vector3();
+let targetReady=false;
+function serve(){
+  launch.copy(partner.rig.root.position);
+  launch.y+=.86;
+  launch.z+=.55;
+  shot++;
+  targetReady=true;
+}
+function returnBall(){
+  if(!volley.hit())return;
+  turn.copy(ball.position);
+  fx.spawnRing(turn,0xfffbea,false);
+  audio.playBoing();
+  gameTime=Math.max(gameTime,3.2);
+}
+function playCatch(dt:number){
+  ball.visible=true;
+  if(!targetReady){
+    if(partner.distance>6.7){ball.visible=false;return}
+    serve();
+  }
+  const event=volley.tick(dt);
+  if(event==='miss')turn.copy(ball.position);
+  if(event==='pass'||event==='retry') {
+    if(event==='pass'){
+      partner.chew=.4;
+      fx.spawnBurst(partner.rig.root.position,4,'star');
+    }
+    serve();
+  }
+  if(event==='flower'){
+    partner.flower.visible=true;
+    memories.remember(partner.species,true);
+    fx.spawnBurst(partner.rig.root.position,12,'heart');
+    joy=2;audio.react('dance');
+    game=3;gameTime=5;ball.visible=false;
+    return;
+  }
+  const t=volley.progress;
+  if(volley.flight==='offer'){
+    camera.getWorldDirection(toward);
+    right.crossVectors(toward,camera.up).normalize();
+    const shift=(shot%2?1:-1)*Math.min(.42,.78*camera.aspect);
+    target.copy(camera.position).addScaledVector(toward,2.05).addScaledVector(right,shift);
+    target.y-=.61;
+    ball.position.lerpVectors(launch,target,1-(1-t)**2);
+    const style=speciesList.indexOf(partner.species)%3;
+    const arc=style===0?.87:style===1?.5:.64;
+    ball.position.y+=Math.sin(t*Math.PI)*(arc+volley.hits*.13);
+    ball.position.addScaledVector(right,Math.sin(t*Math.PI*(style===2?2:1))*(style===1?.54:.22)*(shot%2?1:-1));
+  }else{
+    target.copy(partner.rig.root.position);target.z+=.55;
+    ball.position.lerpVectors(turn,target,t);
+    ball.position.y+=Math.sin(t*Math.PI)*(volley.flight==='fetch'?-.45:1.25);
+  }
+  // Reserve the whole ball plus a thumb margin inside the visible frustum.
+  camera.updateMatrixWorld();
+  camera.worldToLocal(ball.position);
+  const half=Math.max(.01,-ball.position.z)*Math.tan(camera.fov*Math.PI/360);
+  const widthLimit=Math.max(0,half*camera.aspect-.39);
+  const heightLimit=Math.max(0,half-.48);
+  ball.position.x=T.MathUtils.clamp(ball.position.x,-widthLimit,widthLimit);
+  ball.position.y=T.MathUtils.clamp(ball.position.y,-heightLimit,heightLimit);
+  camera.localToWorld(ball.position);
+  stripe.material.color.setHex([0xfff9df,0x8ffad7,0xfa8ad9][volley.hits%3]);
+  ball.rotation.y+=dt*4;
+  ball.rotation.z+=dt*2;
+}
+
 const face=new T.Vector3();
 function throwSnack(){
   receiver=friends.reduce((a,b)=>a.distance<b.distance?a:b);
@@ -226,9 +315,13 @@ function throwSnack(){
 function activities(dt:number){
   // Games continue when the path stops, including on reduced-motion devices.
   gameTime-=dt;
-  if(gameTime<=0 && !catchTime){
+  if(gameTime<=0 && (game!==2 || volley.flight==='offer' && !volley.hits && volley.progress<.1)){
     game=(game+1+Math.floor(Math.random()*3))%4;
     gameTime=8+Math.random()*6;
+    if(game===2){
+      partner=friends.reduce((a,b)=>a.distance<b.distance?a:b);
+      volley.reset();targetReady=false;
+    }
     bubbleTime=0;
     audio.react((['curious','sneaky','chase','dance'] as const)[game]);
   }
@@ -249,22 +342,8 @@ function activities(dt:number){
       fx.spawnBubble(p.x,p.y+.35,p.z+.65,.27+Math.random()*.21);
     }
   }
-  if(game===2 || catchTime>0){
-    ball.visible=true;
-    const t=catchTime>0?catchTime/1.45:.5+.46*Math.sin(time*2.55);
-    near.set(offset+.42,1.28,-1.75);
-    ball.position.copy(leader.rig.root.position).lerp(near,t);
-    ball.position.y+=.2+.84*Math.sin(t*Math.PI);
-    ball.rotation.y+=dt*4;
-    ball.rotation.z+=dt*2;
-    if(catchTime>0){
-      catchTime=Math.max(0,catchTime-dt);
-      if(!catchTime){
-        leader.boop=.84;
-        fx.spawnBurst(leader.rig.root.position,6,'star');
-      }
-    }
-  }else ball.visible=false;
+  if(game===2)playCatch(dt);
+  else ball.visible=false;
   if(feed>0){
     feed=Math.max(0,feed-dt);
     const progress=1-feed/.66;
@@ -296,18 +375,22 @@ function tap(x:number,y:number){
   if(bubble && bubble.d<Math.min(hit.d,ballHit)){
     fx.popBubble(bubble.i);audio.playPop();joy=.62;
   }else if(ballHit<hit.d){
-    catchTime=1.45;
-    audio.playBoing();
+    returnBall();
   }else if(hit.d<24){
     const f=hit.f;
+    memories.remember(f.species);
+    if(partner!==f){
+      partner=f;volley.reset();targetReady=false;
+    }
+    game=2;gameTime=10;
     if(time-f.lastTap<2.5){
       // Twice-tagged pets turn around, come close, then blow bubbles back.
       f.tease=2.4;
       audio.react('grumpy');
     }else audio.react('dance');
     f.lastTap=time;
-    if(f.boop<=0){
-      const friend=friends.find(other=>other.lead===(f.lead===4.9?4.9+3.2:4.9));
+    if(f.lead!==4.9){
+      const friend=friends.find(other=>other.lead===4.9);
       if(friend)[friend.lead,f.lead]=[f.lead,friend.lead];
     }
     f.boop=1.1;
@@ -385,7 +468,8 @@ function frame(now:number){
     const peek=Math.sin(Math.PI*f.tease/2.4);
     const tag=game===0 && rank<2;
     const angle=time*1.72+rank*Math.PI;
-    const formation=tag?5.5+Math.cos(angle)*1.43:lead+(gather-lead)*rest;
+    const catching=game===2 && f===partner;
+    const formation=catching?4.65:tag?5.5+Math.cos(angle)*1.43:lead+(gather-lead)*rest;
     const target=formation+(2.15-formation)*peek;
     f.distance+=(target-f.distance)*(1-Math.exp(-2.3*dt));
     const gap=f.distance+.69*Math.sin(time*1.2+i)+Math.sin(f.boop*2.85)*2.2;
@@ -394,9 +478,15 @@ function frame(now:number){
     const wander=1.52*Math.sin(time*(.61+i*.046)+i*2.1);
     const close=rank===0?0:(rank%2?1:-1)*1.18;
     const normalSide=(parade?.9*Math.sin(time*3-rank*.75):wander)*(1-rest)+rest*(close+offset*.7);
-    const aim=(tag?1.35*Math.sin(angle):normalSide)*(1-peek)+offset*peek;
+    const waiting=game===2 && !catching && rank<2;
+    const position=catching ? .38*Math.sin(time)+offset*.72 : waiting ? (i%2?1.65:-1.65) : tag ? 1.35*Math.sin(angle) : normalSide;
+    const aim=position*(1-peek)+offset*peek;
     f.side+=(aim-f.side)*(1-Math.exp(-7*dt));
     const side=f.side;
+    // A partial bloom shows how many catches this pet has made.
+    const earned=memories.flowers.has(f.species);
+    f.flower.visible=earned || (catching && volley.hits>0);
+    f.flower.scale.setScalar(earned?1:.29*volley.hits);
     const px=route.x(at)-route.x(s)+side,ground=route.y(at)-route.y(s);
     const hop=Math.abs(Math.sin(parade?time*6.28-rank*.78:time*(4.3+i*.27)+i));
     // Keep the character on the local slope while it springs over a trail toy.
