@@ -138,62 +138,70 @@ export function buildKeepsakeMesh(kind: Keepsake): THREE.Group {
 }
 
 export interface SkyProps {
-  update: (time: number, darkMix: number, cloudHex: number) => void;
+  update: (time: number, darkMix: number, cloudHex: number, px?: number, pz?: number) => void;
 }
 
 export function buildSkyProps(scene: THREE.Scene): SkyProps {
-  const clouds: { group: THREE.Group; mat: THREE.MeshStandardMaterial; baseX: number; baseY: number; speed: number; phase: number }[] = [];
-  for (let i = 0; i < 6; i++) {
+  const skyGroup = new THREE.Group();
+  scene.add(skyGroup);
+  const clouds: { group: THREE.Group; mat: THREE.MeshStandardMaterial; angle: number; dist: number; baseY: number; speed: number; phase: number }[] = [];
+  for (let i = 0; i < 10; i++) {
     const c = createCloud3D(0xffffff);
-    const sc = 1.2 + Math.random() * 1.1;
+    const sc = 1.4 + Math.random() * 1.1;
     c.group.scale.setScalar(sc);
-    const bx = (i - 2.5) * 9.5;
-    const by = 8.5 + (i % 3) * 2.8;
     c.mat.fog = false;
-    c.group.position.set(bx, by, -44 - Math.random() * 16);
-    scene.add(c.group);
-    clouds.push({ group: c.group, mat: c.mat, baseX: bx, baseY: by, speed: 0.45 + Math.random() * 0.35, phase: i * 1.3 });
+    const angle = (i / 10) * Math.PI * 2 + Math.random() * 0.3;
+    const dist = 54 + Math.random() * 18;
+    const by = 11 + (i % 3) * 3.8;
+    c.group.position.set(Math.sin(angle) * dist, by, -Math.cos(angle) * dist);
+    skyGroup.add(c.group);
+    clouds.push({ group: c.group, mat: c.mat, angle, dist, baseY: by, speed: 0.014 + Math.random() * 0.012, phase: i * 1.3 });
   }
 
-  // Dreamy crescent moon visible cleanly on twilight biome!
+  // Dreamy moon visible cleanly on twilight biome!
   const moonGroup = new THREE.Group();
-  moonGroup.position.set(-14, 15, -54);
+  moonGroup.position.set(-22, 22, -62);
   const moonMat = new THREE.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.15, fog: false });
-  const moonDisc = new THREE.Mesh(new THREE.SphereGeometry(2.6, 20, 16), moonMat);
+  const moonDisc = new THREE.Mesh(new THREE.SphereGeometry(3.4, 20, 16), moonMat);
   moonGroup.add(moonDisc);
-  scene.add(moonGroup);
+  skyGroup.add(moonGroup);
 
-  // Twinkling starfield points (zero GC, single draw call!)
-  const starCount = 72;
+  // Twinkling 360° starfield points
+  const starCount = 120;
   const starPos = new Float32Array(starCount * 3);
   for (let i = 0; i < starCount; i++) {
-    starPos[i * 3] = (Math.random() - 0.5) * 68;
-    starPos[i * 3 + 1] = 7 + Math.random() * 20;
-    starPos[i * 3 + 2] = -36 - Math.random() * 26;
+    const ang = Math.random() * Math.PI * 2;
+    const rad = 38 + Math.random() * 34;
+    starPos[i * 3] = Math.sin(ang) * rad;
+    starPos[i * 3 + 1] = 10 + Math.random() * 26;
+    starPos[i * 3 + 2] = -Math.cos(ang) * rad;
   }
   const starGeo = new THREE.BufferGeometry();
   starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-  const starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.42, transparent: true, opacity: 0.12, fog: false });
+  const starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.48, transparent: true, opacity: 0.12, fog: false });
   const stars = new THREE.Points(starGeo, starMat);
-  scene.add(stars);
+  skyGroup.add(stars);
 
   // One slow dreamy shooting star!
   const shootMat = new THREE.MeshBasicMaterial({ color: 0xfff9d6, transparent: true, opacity: 0, fog: false });
-  const shoot = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 2.2, 4, 8), shootMat);
+  const shoot = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 2.5, 4, 8), shootMat);
   shoot.rotation.z = Math.PI * 0.36;
-  scene.add(shoot);
+  skyGroup.add(shoot);
   let shootTimer = 4;
 
   return {
-    update(time: number, darkMix: number, cloudHex: number) {
+    update(time: number, darkMix: number, cloudHex: number, px = 0, pz = 0) {
+      skyGroup.position.set(px, 0, pz);
       for (const c of clouds) {
         c.mat.color.setHex(cloudHex);
-        c.group.position.x = ((c.baseX + time * c.speed + 32) % 64) - 32;
-        c.group.position.y = c.baseY + Math.sin(time * 0.4 + c.phase) * 0.45;
+        const a = c.angle + time * c.speed;
+        c.group.position.x = Math.sin(a) * c.dist;
+        c.group.position.z = -Math.cos(a) * c.dist;
+        c.group.position.y = c.baseY + Math.sin(time * 0.4 + c.phase) * 0.5;
       }
       moonMat.opacity = 0.08 + darkMix * 0.88;
       starMat.opacity = 0.06 + darkMix * 0.86;
-      starMat.size = 0.34 + Math.sin(time * 2.5) * 0.08;
+      starMat.size = 0.38 + Math.sin(time * 2.5) * 0.08;
 
       shootTimer -= 0.016;
       if (shootTimer <= -1.2) {
@@ -201,7 +209,7 @@ export function buildSkyProps(scene: THREE.Scene): SkyProps {
       }
       if (shootTimer < 0) {
         const p = -shootTimer / 1.2;
-        shoot.position.set(-18 + p * 36, 20 - p * 9, -46);
+        shoot.position.set(-24 + p * 48, 24 - p * 11, -56);
         shootMat.opacity = Math.sin(p * Math.PI) * (0.25 + darkMix * 0.7);
       } else {
         shootMat.opacity = 0;

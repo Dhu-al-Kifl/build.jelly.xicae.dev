@@ -2,7 +2,8 @@ import './style.css';
 
 const query = new URLSearchParams(location.search);
 if(query.has('classic') || query.has('islands')) void import('./main');
-else void import('./runner');
+else if(query.has('runner')) void import('./runner');
+else void import('./openWorld');
 
 // Touch activation is available on release. Leave an intentional exit alone.
 const root=document.documentElement as HTMLElement & {webkitRequestFullscreen?:()=>void};
