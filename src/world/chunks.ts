@@ -6,6 +6,8 @@ import {
   buildSlipPeel,
   buildStarBead
 } from '../props';
+import { buildContactShadowMat } from '../creatures/quirks';
+import { buildStructure, type StructureKind } from './structures';
 import { CHUNK_SIZE, chunkPlan, worldBiomeBlend, worldHeight, type ChunkPlan } from './terrain';
 import { createSoccerHub, hideSoccerHub, placeSoccerHub, type SoccerHub } from './soccer';
 import type { PointOfInterest } from './director';
@@ -13,11 +15,15 @@ import type { PointOfInterest } from './director';
 const GRID_RADIUS = 2; // 5x5 recycled chunks (~140m x 140m around player!)
 const SEGMENTS = 14;
 
+const ALL_STRUCTURES: StructureKind[] = ['torii', 'obelisk', 'ruin_arch', 'monolith', 'crystal', 'brazier'];
+
 const BIOME_PALETTES = [
-  [0xffe4f0, 0xffa6cb, 0xa86cb0, 0x7be0cc, 0xd89ff0], // Cotton Candy
-  [0xffead4, 0xffa37a, 0xd97352, 0xffc76e, 0xf2859a], // Peach Hour
-  [0xdffce0, 0x78d9b8, 0x4f8c81, 0x6dd6a9, 0xb5e86e], // Matcha Spa
-  [0x544482, 0x8f7df2, 0x5c438a, 0x688ae6, 0xd494f0]  // Starlight
+  [0xf2d9e4, 0xde97b4, 0x7d587c, 0x7dbda8, 0xb88ec4], // Sakura Meadow (refined dusty rose & sage!)
+  [0xedd3b0, 0xcf7c54, 0x7d4c3b, 0xd4a45e, 0xc76d72], // Amber Canyon (golden sandstone & terracotta!)
+  [0xb8d9c4, 0x5c9e87, 0x3b5952, 0x4f8c73, 0x8db063], // Moss Sanctuary (serene Kyoto jade forest!)
+  [0x3c345e, 0x7a69c4, 0x2c2240, 0x5168a8, 0x9970c4], // Twilight Nebula (deep indigo sanctuary!)
+  [0x2b1e24, 0xff5a1f, 0x1a1116, 0x6b2622, 0x4a232b], // Obsidian Nether (volcanic basalt + glowing lava!)
+  [0xcce0f0, 0x82b8de, 0x4f6885, 0x93d4e8, 0xadc2e0]  // Crystal Tundra (slate-blue alpine valley!)
 ];
 
 export interface ChunkInstance {
@@ -28,6 +34,8 @@ export interface ChunkInstance {
   group: THREE.Group;
   groundGeo: THREE.PlaneGeometry;
   inst: THREE.InstancedMesh;
+  shadows: THREE.InstancedMesh;
+  structures: Record<StructureKind, THREE.Group>;
   spring: THREE.Group;
   arch: THREE.Group;
   egg: THREE.Group;
@@ -60,6 +68,9 @@ export function createChunkWorld(scene: THREE.Scene, seed = 7): ChunkWorld {
   });
   const propGeo = new THREE.SphereGeometry(1, 16, 12);
   const propMat = new THREE.MeshStandardMaterial({ roughness: 0.44, metalness: 0.02 });
+  const shadowGeo = new THREE.CircleGeometry(1, 14);
+  shadowGeo.rotateX(-Math.PI * 0.5);
+  const shadowMat = buildContactShadowMat();
   const temp = new THREE.Object3D();
   const cA = new THREE.Color();
   const cB = new THREE.Color();
@@ -78,13 +89,21 @@ export function createChunkWorld(scene: THREE.Scene, seed = 7): ChunkWorld {
     group.add(ground);
 
     const inst = new THREE.InstancedMesh(propGeo, propMat, 64);
-    group.add(inst);
+    const shadows = new THREE.InstancedMesh(shadowGeo, shadowMat, 24);
+    group.add(inst, shadows);
+
+    const structures = {} as Record<StructureKind, THREE.Group>;
+    for (const sk of ALL_STRUCTURES) {
+      const sg = buildStructure(sk);
+      sg.visible = false;
+      group.add(sg);
+      structures[sk] = sg;
+    }
 
     const spring = buildJellySpring();
     const arch = buildFrostingArch();
     const egg = buildEggPickup();
     const transformEgg = buildEggPickup();
-    // Tint transform egg with bold mischievous plum/gold shimmer so it stands out instantly!
     transformEgg.scale.setScalar(1.22);
     transformEgg.traverse((obj) => {
       if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshPhysicalMaterial) {
@@ -114,6 +133,8 @@ export function createChunkWorld(scene: THREE.Scene, seed = 7): ChunkWorld {
       group,
       groundGeo,
       inst,
+      shadows,
+      structures,
       spring,
       arch,
       egg,
@@ -168,9 +189,10 @@ export function createChunkWorld(scene: THREE.Scene, seed = 7): ChunkWorld {
     slot.groundGeo.computeVertexNormals();
     slot.groundGeo.computeBoundingSphere();
 
-    // Populate instanced candy trees, bushes, flowers, and floating balloons
+    // Populate instanced candy trees, bushes, flowers, floating balloons, and grounded shadows
     const pal = BIOME_PALETTES[plan.biome];
     let count = 0;
+    let shCount = 0;
     const addOval = (lx: number, ly: number, lz: number, sx: number, sy: number, sz: number, tint: number) => {
       if (count >= 64) return;
       temp.position.set(lx, ly, lz);
@@ -179,6 +201,14 @@ export function createChunkWorld(scene: THREE.Scene, seed = 7): ChunkWorld {
       temp.updateMatrix();
       slot.inst.setMatrixAt(count, temp.matrix);
       slot.inst.setColorAt(count++, cTmp.setHex(tint));
+    };
+    const addShadow = (lx: number, ly: number, lz: number, rad: number) => {
+      if (shCount >= 24) return;
+      temp.position.set(lx, ly + 0.05, lz);
+      temp.scale.set(rad, 1, rad);
+      temp.rotation.set(0, 0, 0);
+      temp.updateMatrix();
+      slot.shadows.setMatrixAt(shCount++, temp.matrix);
     };
 
     for (const p of plan.props) {
@@ -190,8 +220,10 @@ export function createChunkWorld(scene: THREE.Scene, seed = 7): ChunkWorld {
         const crown = p.tintIdx % 2 === 0 ? pal[4] : pal[3];
         addOval(p.x, gy + h, p.z, 1.45 * p.scale, 1.55 * p.scale, 1.45 * p.scale, crown);
         addOval(p.x + 1.02 * p.scale, gy + h - 0.28 * p.scale, p.z + 0.42 * p.scale, 0.96 * p.scale, 0.96 * p.scale, 0.96 * p.scale, pal[1]);
+        addShadow(p.x, gy, p.z, 1.85 * p.scale);
       } else if (p.kind === 'bush') {
         addOval(p.x, gy + 0.16, p.z, 1.15 * p.scale, 0.72 * p.scale, 1.05 * p.scale, tint);
+        addShadow(p.x, gy, p.z, 1.25 * p.scale);
       } else if (p.kind === 'flower') {
         addOval(p.x, gy + 0.18, p.z, 0.24 * p.scale, 0.2 * p.scale, 0.24 * p.scale, tint);
         addOval(p.x, gy + 0.26, p.z, 0.1 * p.scale, 0.1 * p.scale, 0.1 * p.scale, 0xffe46b);
@@ -206,6 +238,9 @@ export function createChunkWorld(scene: THREE.Scene, seed = 7): ChunkWorld {
     slot.inst.instanceMatrix.needsUpdate = true;
     if (slot.inst.instanceColor) slot.inst.instanceColor.needsUpdate = true;
     slot.inst.computeBoundingSphere();
+    slot.shadows.count = shCount;
+    slot.shadows.instanceMatrix.needsUpdate = true;
+    slot.shadows.computeBoundingSphere();
 
     // Place landmark
     slot.worldLX = ox + plan.landmarkX;
@@ -216,6 +251,14 @@ export function createChunkWorld(scene: THREE.Scene, seed = 7): ChunkWorld {
     slot.egg.visible = plan.landmark === 'egg';
     slot.transformEgg.visible = plan.landmark === 'transform_egg';
     slot.peel.visible = plan.landmark === 'peel';
+    for (const sk of ALL_STRUCTURES) {
+      const sg = slot.structures[sk];
+      sg.visible = plan.landmark === 'structure' && plan.structure === sk;
+      if (sg.visible) {
+        sg.position.set(plan.landmarkX, ly, plan.landmarkZ);
+        sg.rotation.y = plan.landmarkAngle;
+      }
+    }
     hideSoccerHub(slot.soccer);
 
     slot.spring.position.set(plan.landmarkX, ly + 0.21, plan.landmarkZ);
@@ -309,9 +352,10 @@ export function createChunkWorld(scene: THREE.Scene, seed = 7): ChunkWorld {
   function getPOIs(): PointOfInterest[] {
     const out: PointOfInterest[] = [];
     for (const c of pool) {
-      if (c.transformEgg.visible && !c.eggUsed) out.push({ x: c.worldLX, z: c.worldLZ, weight: 2.2 });
+      if (c.transformEgg.visible && !c.eggUsed) out.push({ x: c.worldLX, z: c.worldLZ, weight: 2.0 });
       else if (c.egg.visible && !c.eggUsed) out.push({ x: c.worldLX, z: c.worldLZ, weight: 1.5 });
       else if (c.soccer.active) out.push({ x: c.soccer.ball.position.x, z: c.soccer.ball.position.z, weight: 1.8 });
+      else if (c.plan.landmark === 'structure') out.push({ x: c.worldLX, z: c.worldLZ, weight: 1.65 });
       else if (c.spring.visible) out.push({ x: c.worldLX, z: c.worldLZ, weight: 1.3 });
       else if (c.arch.visible) out.push({ x: c.worldLX, z: c.worldLZ, weight: 1.1 });
     }

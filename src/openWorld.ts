@@ -17,8 +17,12 @@ import { album, species as coreSpecies } from './rally';
 import { THEMES_3D as themes } from './themes';
 import { EXTRA_SPECIES, createExtraMob } from './creatures/mobs';
 import { TRANSFORM_FORMS, buildFormAvatar, type FormAvatar, type TransformForm } from './creatures/forms';
+import { buildWinterScarf, stepSpeciesQuirk } from './creatures/quirks';
+import { createSkyWonders, getClockAtmosphere } from './world/atmosphere';
 import { createChunkWorld } from './world/chunks';
 import { Director, lerpAngle } from './world/director';
+import { buildHomeTree, loadMemory } from './world/memory';
+import { createStorybookScenery } from './world/scenery';
 import { kickBallTowardGoal, nudgeBall, updateSoccerHub } from './world/soccer';
 import { worldBiomeBlend, worldHeight } from './world/terrain';
 
@@ -26,16 +30,18 @@ const canvas = document.querySelector('canvas')!;
 const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: false });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
 
-const camera = new T.PerspectiveCamera(68, 1, 0.08, 128);
+const camera = new T.PerspectiveCamera(68, 1, 0.08, 136);
 const scene = new T.Scene();
 scene.add(camera);
 
 const fx = new FxManager3D(scene);
 const audio = new CalmAudio();
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+const clock = getClockAtmosphere();
+const mem = loadMemory();
 
-// Sky gradient + blended lighting + far parallax clouds/moon/stars
-const fog = new T.Fog(themes[0].fogColor, 22, 82);
+// Sky gradient + blended lighting + far parallax clouds/moon/stars + seasonal wonders
+const fog = new T.Fog(themes[0].fogColor, 26, 92);
 scene.fog = fog;
 const skies = themes.map((t) => createSkyTexture(t).image as HTMLCanvasElement);
 const gradCanvas = document.createElement('canvas');
@@ -52,15 +58,20 @@ sun.position.set(14, 24, 10);
 scene.add(ambient, sun);
 
 const skyProps = buildSkyProps(scene);
-// Re-anchor clouds/moon/stars onto a sky dome group that follows player XZ gently!
+const skyWonders = createSkyWonders(scene, clock.season);
+const scenery = createStorybookScenery(scene, clock.season);
+const homeTree = buildHomeTree(scene, mem);
+
 let darkMix = 0;
 let cloudHex = 0xffffff;
+let currentBiome = 0;
 let baseFov = 66;
 let lastSkyKey = -1;
 const tmpCol = new T.Color();
 
 function updateAtmosphere(wx: number, wz: number) {
   const { a, b, mix } = worldBiomeBlend(wx, wz);
+  currentBiome = mix > 0.5 ? b : a;
   const step = Math.round(mix * 40);
   const key = a * 1000 + b * 100 + step;
   if (key === lastSkyKey) return;
@@ -70,7 +81,8 @@ function updateAtmosphere(wx: number, wz: number) {
   gradCtx.globalAlpha = step / 40;
   gradCtx.drawImage(skies[b], 0, 0);
   skyTex.needsUpdate = true;
-  darkMix = (themes[a].isDark ? 1 : 0) * (1 - mix) + (themes[b].isDark ? 1 : 0) * mix;
+  const biomeDark = (themes[a].isDark ? 1 : 0) * (1 - mix) + (themes[b].isDark ? 1 : 0) * mix;
+  darkMix = Math.min(1, biomeDark + (clock.phase === 'night' && currentBiome < 3 ? 0.35 : 0));
   cloudHex = mix > 0.5 ? themes[b].cloudColor : themes[a].cloudColor;
   fog.color.setHex(themes[a].fogColor).lerp(tmpCol.setHex(themes[b].fogColor), mix);
   ambient.color.setHex(themes[a].hemiSky).lerp(tmpCol.setHex(themes[b].hemiSky), mix);
@@ -107,10 +119,16 @@ for (const kind of TRANSFORM_FORMS) {
   formMap.set(kind, av);
 }
 let activeForm: FormAvatar | null = null;
+let pendingForm: TransformForm | null = null;
+let transformCharge = 0; // Smooth 0.9s anticipation buildup before transforming!
 let formTimer = 0;
-let formCooldown = 19; // Watch-first automatic transformation event!
+let formCooldown = 78 + Math.random() * 42; // Rare, special moment!
 let camBlend = 0; // 0 = 1st-person demon hands, 1 = 3rd-person follow cam!
 let formIdx = Math.floor(Math.random() * TRANSFORM_FORMS.length);
+let idleTime = 0;
+let calmness = 0; // 0 = lively playful chaos, 1 = serene calm watch mode!
+let motifTimer = 18;
+let welcomeTimer = mem.returningAfterLongAway ? 3.8 : 0;
 
 // Soft overlays (ZERO text!)
 const smudge = document.createElement('div');
@@ -167,6 +185,7 @@ interface MobEntity {
   lookBackTimer: number;
   scared: number;
   isFlying: boolean;
+  prevGroundY: number;
 }
 
 function attachHat(slot: T.Group, hat: Keepsake) {
@@ -198,10 +217,13 @@ coreSpecies.forEach((sp, i) => {
   const pieSplat = buildCreamSplat();
   const bubblePrison = buildBubblePrison();
   rig.root.add(flower, hatSlot, pieSplat, bubblePrison);
+  if (clock.season === 'winter') rig.root.add(buildWinterScarf(i));
   scene.add(rig.root, shade);
 
   const ang = (i / coreSpecies.length) * Math.PI * 2;
   const rad = 5.5 + (i % 3) * 2.4;
+  const mx = Math.sin(ang) * rad;
+  const mz = -Math.cos(ang) * rad - 4;
   mobs.push({
     rig,
     shade,
@@ -211,8 +233,8 @@ coreSpecies.forEach((sp, i) => {
     hatSlot,
     pieSplat,
     bubblePrison,
-    x: Math.sin(ang) * rad,
-    z: -Math.cos(ang) * rad - 4,
+    x: mx,
+    z: mz,
     vx: 0,
     vz: 0,
     heading: Math.PI,
@@ -233,9 +255,10 @@ coreSpecies.forEach((sp, i) => {
     zoomie: 0,
     floatBubble: 0,
     lookBack: 0,
-    lookBackTimer: 3.2 + i * 1.9,
+    lookBackTimer: 2.4 + i * 1.4,
     scared: 0,
-    isFlying: false
+    isFlying: false,
+    prevGroundY: worldHeight(mx, mz)
   });
 });
 
@@ -248,10 +271,13 @@ EXTRA_SPECIES.forEach((sp, i) => {
   const pieSplat = buildCreamSplat();
   const bubblePrison = buildBubblePrison();
   rig.root.add(flower, hatSlot, pieSplat, bubblePrison);
+  if (clock.season === 'winter') rig.root.add(buildWinterScarf(i + 7));
   scene.add(rig.root, shade);
 
   const ang = (i / EXTRA_SPECIES.length) * Math.PI * 2 + 0.4;
   const rad = 11 + (i % 4) * 4;
+  const mx = Math.sin(ang) * rad;
+  const mz = -Math.cos(ang) * rad - 6;
   mobs.push({
     rig,
     shade,
@@ -261,8 +287,8 @@ EXTRA_SPECIES.forEach((sp, i) => {
     hatSlot,
     pieSplat,
     bubblePrison,
-    x: Math.sin(ang) * rad,
-    z: -Math.cos(ang) * rad - 6,
+    x: mx,
+    z: mz,
     vx: 0,
     vz: 0,
     heading: Math.random() * Math.PI * 2,
@@ -283,9 +309,10 @@ EXTRA_SPECIES.forEach((sp, i) => {
     zoomie: 0,
     floatBubble: 0,
     lookBack: 0,
-    lookBackTimer: 4.5 + i * 2.1,
+    lookBackTimer: 3.4 + i * 1.7,
     scared: 0,
-    isFlying: sp === 'bee' || sp === 'ghost'
+    isFlying: sp === 'bee' || sp === 'ghost',
+    prevGroundY: worldHeight(mx, mz)
   });
 });
 
@@ -330,6 +357,7 @@ let joy = 0;
 let shenaniganTimer = 4.0;
 
 function addJuice(amount: number, pos: T.Vector3, kind: 'heart' | 'star' | 'mix' = 'star', shakeAmt = 0, freeze = 0) {
+  idleTime = 0;
   streak++;
   streakDecay = 5.8;
   const mult = feverActive > 0 ? 2 : 1;
@@ -353,33 +381,41 @@ function addJuice(amount: number, pos: T.Vector3, kind: 'heart' | 'star' | 'mix'
     fx.spawnRing(new T.Vector3(px, py + 0.16, pz), 0xffd93d, true);
     audio.playBloomChord();
     audio.react('dance');
-    // Fever parties can trigger a cheeky 3rd-person animal transformation too!
-    if (!activeForm && Math.random() < 0.72) triggerTransform();
   }
 }
 
 function triggerTransform(kind?: TransformForm) {
-  const chosen = kind ?? TRANSFORM_FORMS[formIdx++ % TRANSFORM_FORMS.length];
+  if (transformCharge > 0) return;
+  pendingForm = kind ?? TRANSFORM_FORMS[formIdx++ % TRANSFORM_FORMS.length];
+  transformCharge = 0.9; // Smooth 0.9s anticipation buildup!
+  formCooldown = 78 + Math.random() * 42;
+  fx.spawnRing(new T.Vector3(px, py + 0.25, pz), 0xcc66ff, true);
+  audio.playJellyMotif(false);
+}
+
+function completeTransform() {
+  const chosen = pendingForm ?? TRANSFORM_FORMS[formIdx++ % TRANSFORM_FORMS.length];
+  pendingForm = null;
   if (activeForm) activeForm.root.visible = false;
   activeForm = formMap.get(chosen)!;
   activeForm.root.visible = true;
   activeForm.root.position.set(px, py + 0.95, pz);
-  formTimer = 9.5;
-  formCooldown = 26 + Math.random() * 14;
-  fx.spawnBurst(new T.Vector3(px, py + 1.3, pz), 18, 'mix');
+  formTimer = 10.5;
+  fx.spawnBurst(new T.Vector3(px, py + 1.3, pz), 20, 'mix');
   fx.spawnRing(new T.Vector3(px, py + 0.2, pz), 0xaa55ff, true);
   audio.playBloomChord();
   audio.react('dash');
   if (!reduced.matches) {
-    shake = 0.22;
+    shake = 0.24;
     hitstop = 0.045;
   }
-  // Comically scatter nearby cute mobs when you turn into a mischievous beast!
+  // Dramatic wide comic scatter across nearby mobs!
   for (const m of mobs) {
     const d = Math.hypot(m.x - px, m.z - pz);
-    if (d < 14) {
-      m.scared = 2.8 + Math.random() * 1.4;
-      m.boop = 0.65;
+    if (d < 22) {
+      m.scared = 3.8 + Math.random() * 1.6;
+      m.boop = 0.85;
+      m.lookBack = 0;
     }
   }
 }
@@ -518,9 +554,15 @@ let lastX = 0;
 let lastY = 0;
 let moved = 0;
 
+let unlockedOnce = false;
 canvas.onpointerdown = (e) => {
   if (pointerId !== null) return;
+  idleTime = 0;
   audio.unlock();
+  if (!unlockedOnce) {
+    unlockedOnce = true;
+    setTimeout(() => audio.playJellyMotif(true), 450);
+  }
   pointerId = e.pointerId;
   downX = lastX = e.clientX;
   downY = lastY = e.clientY;
@@ -616,8 +658,29 @@ function frame(now: number) {
     fever = Math.max(0, fever - 0.05 * dt);
   }
 
-  // Transform event timer (watch-first surprise beast transformation!)
-  if (activeForm) {
+  // Calm vs. Chaos emotional breathing (exhales gently when watching, snaps lively when playing!)
+  idleTime += dt;
+  const targetCalm = idleTime > 8.5 && !activeForm && !feverActive ? 1 : 0;
+  calmness += (targetCalm - calmness) * (1 - Math.exp(-0.6 * dt));
+  audio.setCalmMode(calmness);
+  if (welcomeTimer > 0) welcomeTimer = Math.max(0, welcomeTimer - dt);
+  motifTimer -= dt;
+  if (motifTimer <= 0 && calmness > 0.4) {
+    motifTimer = 28 + Math.random() * 14;
+    audio.playJellyMotif(true);
+  }
+
+  // Smooth rare transformation buildup (0.9s anticipation vortex before 3rd-person swap!)
+  if (transformCharge > 0) {
+    transformCharge -= dt;
+    if (Math.random() < 0.35) {
+      fx.spawnBurst(new T.Vector3(px, py + 1.0, pz), 2, 'star');
+    }
+    if (transformCharge <= 0) {
+      transformCharge = 0;
+      completeTransform();
+    }
+  } else if (activeForm) {
     formTimer = Math.max(0, formTimer - dt);
     if (!formTimer) {
       activeForm.root.visible = false;
@@ -635,7 +698,7 @@ function frame(now: number) {
   }
 
   // Smooth camera transition between 1st-person demon hands (0) & 3rd-person beast cam (1)
-  const targetBlend = activeForm ? 1 : 0;
+  const targetBlend = activeForm ? 1 : transformCharge > 0 ? (1 - transformCharge / 0.9) * 0.22 : 0;
   camBlend += (targetBlend - camBlend) * (1 - Math.exp(-5.5 * dt));
 
   // Watch-first autopilot steering toward nearby fun landmarks
@@ -643,18 +706,19 @@ function frame(now: number) {
   const heading = director.update(dt, px, pz, pois);
 
   slipBoost = Math.max(0, slipBoost - dt);
-  const targetSpeed = (activeForm ? 7.4 : 5.1) + (feverActive > 0 ? 1.8 : 0) + (slipBoost > 0 ? 2.4 : 0);
+  const calmSlow = calmness * 1.1;
+  const targetSpeed = (activeForm ? 7.2 : 5.0 - calmSlow) + (feverActive > 0 ? 1.8 : 0) + (slipBoost > 0 ? 2.4 : 0);
   speed += (targetSpeed - speed) * (1 - Math.exp(-3.5 * dt));
   const fxDir = -Math.sin(heading);
   const fzDir = -Math.cos(heading);
   px += fxDir * speed * dt;
   pz += fzDir * speed * dt;
 
-  // Smooth candy-tree avoidance so the camera glides gracefully around every trunk & canopy!
+  // Narrow trunk-only collision so both player & transformed beasts breeze smoothly between any 2 trees!
   for (const c of world.chunks) {
     const ox = c.cx * 28;
     const oz = c.cz * 28;
-    if (Math.abs(ox - px) > 20 || Math.abs(oz - pz) > 20) continue;
+    if (Math.abs(ox - px) > 18 || Math.abs(oz - pz) > 18) continue;
     for (const p of c.plan.props) {
       if (p.kind !== 'tree') continue;
       const tx = ox + p.x;
@@ -662,16 +726,15 @@ function frame(now: number) {
       const dx = px - tx;
       const dz = pz - tz;
       const d = Math.hypot(dx, dz);
-      const minR = 2.6 + p.scale * 1.15;
+      const minR = 0.85 + p.scale * 0.35;
       if (d < minR && d > 0.01) {
-        const push = (minR - d);
+        const push = minR - d;
         px += (dx / d) * push;
         pz += (dz / d) * push;
-        // Gently nudge autopilot tangent around the tree
         if (director.manualTimer <= 0) {
           const away = Math.atan2(-dx, -dz);
           const side = Math.sin(away - director.heading) >= 0 ? 1 : -1;
-          director.heading += side * dt * 1.4;
+          director.heading += side * dt * 1.1;
         }
       }
     }
@@ -708,10 +771,13 @@ function frame(now: number) {
     prevStrideSin = nextSin;
   }
 
-  // Update infinite chunk world & sky
+  // Update infinite chunk world, seasonal wonders, storybook scenery & Home Tree!
   world.update(px, pz, time);
   updateAtmosphere(px, pz);
   skyProps.update(time, darkMix, cloudHex, px, pz);
+  skyWonders.update(time, dt, px, pz, darkMix, clock.season);
+  scenery.update(time, px, pz, clock.season, darkMix, currentBiome);
+  homeTree.update(time);
   const beat = audio.getBeatState();
   ambient.intensity = 1.65 + beat.beatPulse * (feverActive > 0 ? 0.28 : 0.14) + (feverActive > 0 ? 0.18 : 0);
 
@@ -732,6 +798,9 @@ function frame(now: number) {
       const nextHat = KEEPSAKES[(KEEPSAKES.indexOf(cur as Keepsake) + 1) % KEEPSAKES.length];
       memories.unlockHat(pick.species as typeof coreSpecies[number], nextHat);
       attachHat(pick.hatSlot, nextHat);
+      mem.plantSprout(c.worldLX, c.worldLZ);
+      const newest = mem.sprouts[mem.sprouts.length - 1];
+      if (newest) homeTree.addSproutMesh(newest);
       audio.playBloomChord();
       addJuice(0.32, new T.Vector3(c.worldLX, worldHeight(c.worldLX, c.worldLZ) + 1.0, c.worldLZ), 'mix', 0.14, 0.03);
     }
@@ -791,6 +860,9 @@ function frame(now: number) {
       }
       const scored = updateSoccerHub(c.soccer, dt, time);
       if (scored) {
+        mem.plantSprout(c.soccer.hoop.position.x, c.soccer.hoop.position.z);
+        const newest = mem.sprouts[mem.sprouts.length - 1];
+        if (newest) homeTree.addSproutMesh(newest);
         fx.spawnRing(c.soccer.hoop.position, 0xffe46b, true);
         addJuice(0.38, c.soccer.ball.position, 'mix', 0.18, 0.04);
         audio.playBloomChord();
@@ -883,23 +955,48 @@ function frame(now: number) {
     if (!m.tumble && !m.pancake && !m.floatBubble && !m.scared) {
       m.lookBackTimer -= dt;
       if (m.lookBackTimer <= 0) {
-        m.lookBack = 2.0 + Math.random() * 1.1;
-        m.lookBackTimer = 5.5 + Math.random() * 6.0;
+        m.lookBack = 2.4 + Math.random() * 1.1;
+        m.lookBackTimer = 4.6 + Math.random() * 5.2;
       }
     }
-    if (m.lookBack < 1.0 && prevLB >= 1.0) {
-      fx.spawnBubble(m.x, m.rig.root.position.y + 0.5, m.z, 0.28);
+    if (m.lookBack < 1.2 && prevLB >= 1.2) {
+      for (const side of [-0.45, 0, 0.45]) fx.spawnBubble(m.x + side, m.rig.root.position.y + 0.55, m.z, 0.28);
+      fx.spawnBurst(m.rig.root.position, 4, 'heart');
       audio.playGiggle();
     }
 
-    // Desired position: core squad playfully arcs ahead/around player; wild critters roam freely near player!
+    // Species-specific soulful quirks (ghost peeking, panda napping, penguin belly-slide, fox ball steal, frog croak, bee pollen!)
+    const activeHub = world.getActiveSoccerHubs()[0];
+    const curGY = worldHeight(m.x, m.z);
+    const q = stepSpeciesQuirk(i, {
+      species: m.species,
+      x: m.x,
+      z: m.z,
+      groundY: curGY,
+      prevGroundY: m.prevGroundY,
+      px,
+      pz,
+      heading,
+      time,
+      dt,
+      calmness,
+      nearestBall: activeHub ? { x: activeHub.ball.position.x, z: activeHub.ball.position.z } : null,
+      onFrogCroak: () => audio.playFrogCroak(),
+      onGhostVanish: () => {
+        fx.spawnBurst(m.rig.root.position, 5, 'star');
+        audio.playGiggle();
+      }
+    });
+    m.x += q.nudgeX;
+    m.z += q.nudgeZ;
+
+    // Desired position: joyful reunion dog-pile, vivid panic flee, cheeky close tease, or free living roam!
     const distToPlayer = Math.hypot(m.x - px, m.z - pz);
     if (m.tumble > 0) {
       m.x += m.vx * dt;
       m.z += m.vz * dt;
       m.vx *= Math.exp(-1.5 * dt);
       m.vz *= Math.exp(-1.5 * dt);
-      // Domino knockdown!
       for (let j = 0; j < mobs.length; j++) {
         if (j === i) continue;
         const o = mobs[j];
@@ -908,32 +1005,41 @@ function frame(now: number) {
         }
       }
     } else if (m.scared > 0) {
-      // Hilariously sprint AWAY from the mischievous wolf/dragon/shark/bear/dino/raccoon!
+      // Vivid comical panic flee away from transformed beast!
       const dx = m.x - px;
       const dz = m.z - pz;
       const d = Math.hypot(dx, dz) || 1;
-      const spd = 7.2;
+      const spd = 8.4;
       m.x += (dx / d) * spd * dt;
       m.z += (dz / d) * spd * dt;
-      m.heading = lerpAngle(m.heading, Math.atan2(dx, dz), 1 - Math.exp(-8 * dt));
-    } else if (m.tease > 0) {
-      // Rush close in front of player to tease & smudge glass!
-      const tx = px + fxDir * 3.1;
-      const tz = pz + fzDir * 3.1;
+      m.heading = lerpAngle(m.heading, Math.atan2(dx, dz), 1 - Math.exp(-10 * dt));
+    } else if (welcomeTimer > 0 && m.isCore && welcomeTimer < 3.2) {
+      // No-guilt happy reunion dog-pile after being away!
+      const dx = px + fxDir * 2.6 - m.x;
+      const dz = pz + fzDir * 2.6 - m.z;
+      const d = Math.hypot(dx, dz) || 1;
+      m.x += (dx / d) * Math.min(d * 2, 7.6) * dt;
+      m.z += (dz / d) * Math.min(d * 2, 7.6) * dt;
+      m.heading = lerpAngle(m.heading, Math.atan2(px - m.x, pz - m.z), 1 - Math.exp(-9 * dt));
+      if (Math.random() < 0.05) fx.spawnBurst(m.rig.root.position, 2, 'heart');
+    } else if (m.tease > 0 || (m.lookBack > 0 && m.isCore)) {
+      // Sidestep noticeably into camera view cone & wiggle back teasingly!
+      const sideBias = m.tease > 0 ? 0 : (i % 2 ? 1.45 : -1.45);
+      const tx = px + fxDir * (m.tease > 0 ? 3.1 : 5.4) + fzDir * sideBias;
+      const tz = pz + fzDir * (m.tease > 0 ? 3.1 : 5.4) - fxDir * sideBias;
       m.x += (tx - m.x) * (1 - Math.exp(-4.5 * dt));
       m.z += (tz - m.z) * (1 - Math.exp(-4.5 * dt));
+      m.heading = lerpAngle(m.heading, Math.atan2(px - m.x, pz - m.z), 1 - Math.exp(-9 * dt));
     } else {
       let tx = m.x;
       let tz = m.z;
       if (m.isCore) {
-        // Fan out ahead of the camera so the living squad is ALWAYS framed joyfully!
         const spread = (i - 3) * 0.42;
         const leadDist = 6.2 + (i % 3) * 2.5 + (m.zoomie > 0 ? 5.5 : 0);
         const h = heading + spread + Math.sin(time * 0.4 + i) * 0.28;
         tx = px - Math.sin(h) * leadDist;
         tz = pz - Math.cos(h) * leadDist;
       } else {
-        // Wild roaming mobs recycle gracefully if you wander far away (> 34m)
         if (distToPlayer > 34) {
           const spawnAng = heading + (Math.random() - 0.5) * 1.4;
           const r = 18 + Math.random() * 10;
@@ -945,19 +1051,19 @@ function frame(now: number) {
           m.wanderTimer = 2.5 + Math.random() * 3.5;
           m.orbitAngle = Math.random() * Math.PI * 2;
         }
-        const spd = m.zoomie > 0 ? 6.8 : 2.5;
+        const spd = m.zoomie > 0 ? 6.8 : 2.5 * (1 - calmness * 0.4);
         tx = m.x + Math.sin(m.orbitAngle) * spd;
         tz = m.z + Math.cos(m.orbitAngle) * spd;
       }
       const dx = tx - m.x;
       const dz = tz - m.z;
       const moveD = Math.hypot(dx, dz) || 1;
-      const spd = Math.min(moveD * 1.5, m.isCore ? 6.5 : m.zoomie > 0 ? 7.2 : 2.9);
-      if (moveD > 0.25) {
+      const spd = Math.min(moveD * 1.5, m.isCore ? 6.5 - calmness * 1.2 : m.zoomie > 0 ? 7.2 : 2.9);
+      if (moveD > 0.25 && !q.sleepy) {
         m.x += (dx / moveD) * spd * dt;
         m.z += (dz / moveD) * spd * dt;
       }
-      const facePlayer = m.tease > 0 || m.lookBack > 0 || m.pied > 0 || m.pancake > 0;
+      const facePlayer = m.pied > 0 || m.pancake > 0;
       const wantH = facePlayer
         ? Math.atan2(px - m.x, pz - m.z)
         : Math.atan2(dx, dz);
@@ -965,18 +1071,23 @@ function frame(now: number) {
     }
 
     const mg = worldHeight(m.x, m.z);
-    const hopFreq = feverActive > 0 ? 8.5 : m.scared > 0 ? 11 : 4.8;
+    m.prevGroundY = mg;
+    const hopFreq = feverActive > 0 ? 8.5 : m.scared > 0 ? 13 : q.sleepy ? 1.5 : 4.8;
     const hop = Math.abs(Math.sin(time * hopFreq + i));
     const flyLift = m.isFlying ? 1.05 + Math.sin(time * 2.8 + i) * 0.28 : 0;
     const bubbleLift = m.floatBubble > 0 ? 1.6 + Math.sin(time * 2.6 + i) * 0.35 : 0;
     const tumbleLift = m.tumble > 0 ? Math.sin((Math.PI * m.tumble) / 1.18) * 1.0 : 0;
-    const lift = hop * (m.isCore ? 0.42 : 0.28) + flyLift + bubbleLift + tumbleLift + Math.sin(m.boop * 3) * 0.9;
+    const scareHop = m.scared > 0 ? hop * 0.55 : 0;
+    const lift = hop * (m.isCore ? 0.42 : 0.28) + flyLift + bubbleLift + tumbleLift + scareHop + q.extraLift + Math.sin(m.boop * 3) * 0.9;
+    m.rig.root.visible = !q.hideGhost;
     m.rig.root.position.set(m.x, mg + m.size * (m.pancake > 0 ? 0.22 : 0.92) + lift, m.z);
+    m.rig.dreamBubble.visible = q.sleepy;
+    if (q.pollen) fx.spawnBurst(m.rig.root.position, 1, 'star');
 
     if (m.pancake > 0) {
       const wob = Math.sin(time * 18 + i) * 0.1;
       m.rig.root.scale.set(m.size * (1.85 + wob), m.size * 0.22, m.size * (1.75 - wob));
-    } else if (m.zoomie > 0) {
+    } else if (m.zoomie > 0 || q.bellySlide) {
       m.rig.root.scale.set(m.size * 1.15, m.size * 0.78, m.size * 1.3);
     } else {
       m.rig.root.scale.set(m.size, m.size * (0.94 + hop * 0.09 + beat.beatPulse * 0.07), m.size);
@@ -986,22 +1097,22 @@ function frame(now: number) {
       m.rig.root.rotation.x += dt * 10.5;
       m.rig.root.rotation.z = m.tumbleDir * Math.sin(time * 14) * 0.45;
     } else {
-      m.rig.root.rotation.x = m.zoomie > 0 ? 0.3 : 0;
+      m.rig.root.rotation.x = m.zoomie > 0 || q.bellySlide ? 0.38 : 0;
       m.rig.root.rotation.y = m.heading;
       m.rig.root.rotation.z =
-        m.pied > 0 ? Math.sin(time * 18 + i) * 0.26 : m.lookBack > 0 ? Math.sin(time * 12 + i) * 0.24 : Math.sin(time * 4.5 + i) * 0.1;
+        m.pied > 0 ? Math.sin(time * 18 + i) * 0.26 : m.lookBack > 0 ? Math.sin(time * 14 + i) * 0.32 : m.scared > 0 ? Math.sin(time * 18 + i) * 0.22 : Math.sin(time * 4.5 + i) * 0.1;
     }
 
-    m.rig.ears.forEach((ear, j) => (ear.rotation.z = (j ? 1 : -1) * (0.18 + hop * 0.2 + (m.scared > 0 ? 0.42 : 0))));
-    m.rig.wings.forEach((w, j) => (w.rotation.z = (j ? 1 : -1) * (0.12 + Math.sin(time * (m.isFlying ? 18 : 6)) * 0.48)));
-    if (m.rig.tail) m.rig.tail.rotation.y = 0.78 * Math.sin(time * (m.lookBack > 0 ? 12 : 7) + i);
+    m.rig.ears.forEach((ear, j) => (ear.rotation.z = (j ? 1 : -1) * (0.18 + hop * 0.2 + (m.scared > 0 ? 0.55 : 0))));
+    m.rig.wings.forEach((w, j) => (w.rotation.z = (j ? 1 : -1) * (0.12 + Math.sin(time * (m.isFlying || m.scared > 0 ? 18 : 6)) * 0.48)));
+    if (m.rig.tail) m.rig.tail.rotation.y = 0.85 * Math.sin(time * (m.lookBack > 0 ? 14 : 7) + i);
     m.rig.dizzyRing.visible = m.dizzy > 0 || m.pancake > 0 || m.tumble > 0 || m.pied > 0;
     if (m.rig.dizzyRing.visible) m.rig.dizzyRing.rotation.y += dt * 5.5;
     if (m.bubblePrison.visible) m.bubblePrison.scale.setScalar(1 + 0.04 * Math.sin(time * 6 + i));
 
     setPetMood3D(
       m.rig,
-      m.chew ? 'chomp' : m.boop || m.tumble || m.pancake || m.pied || m.scared > 0 ? 'boop' : joy || feverActive > 0 || m.lookBack ? 'happy' : 'chill',
+      q.sleepy ? 'sleepy' : m.chew ? 'chomp' : m.boop || m.tumble || m.pancake || m.pied || m.scared > 0 ? 'boop' : joy || feverActive > 0 || m.lookBack || welcomeTimer > 0 ? 'happy' : 'chill',
       (time + i) % 3.8 < 0.11,
       m.species === 'duck'
     );

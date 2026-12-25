@@ -125,5 +125,59 @@ export const THEMES_3D: ToyTheme3D[] = [
       0xf7efff
     ],
     isDark: true
+  },
+  {
+    // Obsidian Nether (dramatic volcanic basalt, glowing lava haze, molten ember rims!)
+    name: 'obsidian_nether',
+    skyTop: '#1c0b14',
+    skyMid: '#47151c',
+    skyBottom: '#8f2d1e',
+    fogColor: 0x3b1318,
+    floorTop: 0x261a21,
+    floorRim: 0xff5a1f,
+    hemiSky: 0xff8a5c,
+    hemiGround: 0x1c0d12,
+    keyColor: 0xffb37a,
+    keyIntensity: 1.55,
+    rimColor: 0xff4500,
+    cloudColor: 0x4d2229,
+    puddingColor: 0xff6e3b,
+    petColors: [
+      0xffb8a3,
+      0xffd68a,
+      0xd0b8ff,
+      0xff8fa3,
+      0xffe099,
+      0xffc4b8,
+      0xfff0e6
+    ],
+    isDark: true
+  },
+  {
+    // Crystal Tundra (serene slate-blue alpine valley, icy spires & pale aurora!)
+    name: 'crystal_tundra',
+    skyTop: '#1a2a47',
+    skyMid: '#3f5f87',
+    skyBottom: '#a6d2e8',
+    fogColor: 0x6b8fb0,
+    floorTop: 0xdcebf7,
+    floorRim: 0x8cc9ed,
+    hemiSky: 0xd9f0ff,
+    hemiGround: 0x4f688a,
+    keyColor: 0xfff8eb,
+    keyIntensity: 1.65,
+    rimColor: 0x8ef5ff,
+    cloudColor: 0xe6f2ff,
+    puddingColor: 0x8ae0ff,
+    petColors: [
+      0xc2e8ff,
+      0xffc4dc,
+      0xd6ccff,
+      0xffe8a3,
+      0xaef2db,
+      0xffd2b8,
+      0xf5fbff
+    ],
+    isDark: true
   }
 ];

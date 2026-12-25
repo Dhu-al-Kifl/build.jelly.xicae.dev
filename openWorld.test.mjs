@@ -11,7 +11,7 @@ test('rolling heightfield is bounded, smooth, and deterministic', () => {
     assert.ok(Number.isFinite(h) && h > -2.5 && h < 2.5);
   }
   const b = worldBiomeBlend(CHUNK_SIZE * 3, -CHUNK_SIZE * 2);
-  assert.ok(b.a >= 0 && b.a < 4 && b.b >= 0 && b.b < 4);
+  assert.ok(b.a >= 0 && b.a < 6 && b.b >= 0 && b.b < 6);
   assert.ok(b.mix >= 0 && b.mix <= 1);
 });
 

@@ -1,5 +1,5 @@
 export const CHUNK_SIZE = 28;
-export const BIOME_COUNT = 4;
+export const BIOME_COUNT = 6;
 
 export interface ChunkPropSpec {
   x: number;
@@ -10,13 +10,15 @@ export interface ChunkPropSpec {
   height: number;
 }
 
-export type LandmarkKind = 'none' | 'spring' | 'arch' | 'soccer' | 'egg' | 'peel' | 'transform_egg';
+export type LandmarkKind = 'none' | 'spring' | 'arch' | 'soccer' | 'egg' | 'peel' | 'transform_egg' | 'structure';
+export type StructureTag = 'torii' | 'obelisk' | 'ruin_arch' | 'monolith' | 'crystal' | 'brazier';
 
 export interface ChunkPlan {
   cx: number;
   cz: number;
   biome: number;
   landmark: LandmarkKind;
+  structure: StructureTag;
   landmarkX: number;
   landmarkZ: number;
   landmarkAngle: number;
@@ -50,15 +52,17 @@ export function worldHeight(x: number, z: number): number {
 }
 
 /**
- * Smooth scalar biome field sweeping across all 4 themes (~130m waves).
+ * Smooth scalar biome field sweeping across all 6 distinct themes (~120m waves).
+ * Spawn (0,0) opens in soft Cotton Candy / Sakura daylight; wandering reveals Canyon,
+ * Moss Sanctuary, Starlight, volcanic Nether lava, and Crystal Tundra!
  */
 export function worldBiomeScalar(x: number, z: number): number {
   const wave =
     Math.sin(x * 0.011 - 1.1) * 0.5 +
     Math.cos(z * 0.0105 + Math.PI * 0.78) * 0.5 +
     Math.sin((x - z) * 0.0065 - 0.6) * 0.35;
-  const normalized = (wave + 1.35) / 2.7; // ~0..1
-  return Math.max(0, Math.min(BIOME_COUNT - 0.001, normalized * BIOME_COUNT));
+  const normalized = Math.max(0, Math.min(0.9999, (wave + 1.35) / 2.7));
+  return normalized * BIOME_COUNT;
 }
 
 export function worldBiomeBlend(x: number, z: number): { a: number; b: number; mix: number } {
@@ -66,8 +70,17 @@ export function worldBiomeBlend(x: number, z: number): { a: number; b: number; m
   const a = Math.floor(s) % BIOME_COUNT;
   const b = (a + 1) % BIOME_COUNT;
   const raw = s - Math.floor(s);
-  const mix = raw * raw * (3 - 2 * raw); // smoothstep
+  const mix = raw * raw * (3 - 2 * raw);
   return { a, b, mix };
+}
+
+function structureForBiome(biome: number, rng: () => number): StructureTag {
+  if (biome === 4) return rng() < 0.7 ? 'obelisk' : 'brazier'; // Volcanic Nether
+  if (biome === 5) return rng() < 0.7 ? 'crystal' : 'monolith'; // Crystal Tundra
+  if (biome === 2) return rng() < 0.6 ? 'torii' : 'ruin_arch'; // Moss Sanctuary
+  if (biome === 1) return rng() < 0.55 ? 'ruin_arch' : 'brazier'; // Amber Canyon
+  if (biome === 3) return rng() < 0.6 ? 'monolith' : 'torii'; // Starlight Nebula
+  return rng() < 0.5 ? 'torii' : 'brazier'; // Cotton Candy / Sakura
 }
 
 export function chunkPlan(cx: number, cz: number, seed = 7): ChunkPlan {
@@ -75,21 +88,24 @@ export function chunkPlan(cx: number, cz: number, seed = 7): ChunkPlan {
   const centerX = cx * CHUNK_SIZE;
   const centerZ = cz * CHUNK_SIZE;
   const biome = Math.floor(worldBiomeScalar(centerX, centerZ)) % BIOME_COUNT;
+  const structure = structureForBiome(biome, rng);
 
   let landmark: LandmarkKind = 'none';
-  // Guarantee a lively soccer hub right near spawn & generous variety everywhere else!
   if (cx === 0 && cz === -1) {
     landmark = 'soccer';
   } else if (cx === 0 && cz === 0) {
     landmark = 'spring';
+  } else if (Math.abs(cx) === 1 && cz === -1) {
+    landmark = 'structure';
   } else {
     const r = rng();
-    if (r < 0.2) landmark = 'soccer';
-    else if (r < 0.38) landmark = 'spring';
-    else if (r < 0.54) landmark = 'arch';
-    else if (r < 0.68) landmark = 'transform_egg';
-    else if (r < 0.82) landmark = 'egg';
-    else landmark = 'peel';
+    if (r < 0.34) landmark = 'structure'; // Rich architectural silhouettes everywhere!
+    else if (r < 0.5) landmark = 'soccer';
+    else if (r < 0.64) landmark = 'spring';
+    else if (r < 0.76) landmark = 'arch';
+    else if (r < 0.87) landmark = 'egg';
+    else if (r < 0.94) landmark = 'peel';
+    else landmark = 'transform_egg'; // Rare special transformation event (~6%)!
   }
 
   const landmarkX = (rng() - 0.5) * (CHUNK_SIZE * 0.32);
@@ -153,6 +169,7 @@ export function chunkPlan(cx: number, cz: number, seed = 7): ChunkPlan {
     cz,
     biome,
     landmark,
+    structure,
     landmarkX,
     landmarkZ,
     landmarkAngle,

@@ -492,4 +492,62 @@ export class CalmAudio {
       osc.stop(t + 1.15);
     });
   }
+
+  /**
+   * Signature gentle 4-note nostalgic "Jelly Motif" (F4 - A4 - C5 - G4).
+   * Sparse, warm Rhodes-like chime woven into first load, Home Tree moments, and calm nightfall.
+   */
+  playJellyMotif(quiet = false) {
+    if (!this.started || !this.ctx || !this.dryBus || !this.delaySend || this.muted) return;
+    const notes = [349.23, 440.0, 523.25, 392.0];
+    const now = this.ctx.currentTime;
+    const peak = quiet ? 0.055 : 0.095;
+    notes.forEach((freq, i) => {
+      const t = now + i * 0.48;
+      const osc = this.ctx!.createOscillator();
+      const over = this.ctx!.createOscillator();
+      const g = this.ctx!.createGain();
+      osc.type = 'sine';
+      over.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      over.frequency.setValueAtTime(freq * 2, t);
+      const og = this.ctx!.createGain();
+      og.gain.value = 0.14;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(peak, t + 0.045);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.65);
+      osc.connect(g);
+      over.connect(og).connect(g);
+      g.connect(this.dryBus!);
+      g.connect(this.delaySend!);
+      osc.start(t);
+      over.start(t);
+      osc.stop(t + 1.7);
+      over.stop(t + 1.7);
+    });
+  }
+
+  playFrogCroak() {
+    if (!this.started || !this.ctx || !this.dryBus || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(145, now);
+    osc.frequency.exponentialRampToValueAtTime(118, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(132, now + 0.16);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.05, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
+    osc.connect(g).connect(this.dryBus);
+    osc.start(now);
+    osc.stop(now + 0.22);
+  }
+
+  setCalmMode(calmness: number) {
+    if (!this.ctx || !this.master || this.muted || !this.started) return;
+    // Gently exhale volume down when peacefully watching, brighten when playing!
+    const target = 0.42 - Math.max(0, Math.min(1, calmness)) * 0.12;
+    this.master.gain.setTargetAtTime(target, this.ctx.currentTime, 0.8);
+  }
 }
