@@ -56,6 +56,7 @@ export interface ChunkInstance {
 export interface ChunkWorld {
   chunks: ChunkInstance[];
   update(px: number, pz: number, time: number): void;
+  refresh(): void;
   getPOIs(): PointOfInterest[];
   getActiveSoccerHubs(): SoccerHub[];
 }
@@ -366,5 +367,9 @@ export function createChunkWorld(scene: THREE.Scene, seed = 7): ChunkWorld {
     return pool.filter((c) => c.soccer.active).map((c) => c.soccer);
   }
 
-  return { chunks: pool, update, getPOIs, getActiveSoccerHubs };
+  function refresh(): void {
+    for (const c of pool) populate(c, c.cx, c.cz);
+  }
+
+  return { chunks: pool, update, refresh, getPOIs, getActiveSoccerHubs };
 }

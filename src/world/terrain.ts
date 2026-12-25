@@ -56,11 +56,38 @@ export function worldHeight(x: number, z: number): number {
  * Spawn (0,0) opens in soft Cotton Candy / Sakura daylight; wandering reveals Canyon,
  * Moss Sanctuary, Starlight, volcanic Nether lava, and Crystal Tundra!
  */
+let biomeShiftX = 0;
+let biomeShiftZ = 0;
+
+export function setBiomeShift(x: number, z: number): void {
+  biomeShiftX = x;
+  biomeShiftZ = z;
+}
+
+export function findBiomeOffset(targetBiome: number): { x: number; z: number } {
+  for (let r = 0; r <= 320; r += 16) {
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const sx = Math.cos(a) * r;
+      const sz = Math.sin(a) * r;
+      const raw =
+        Math.sin(sx * 0.011 - 1.1) * 0.5 +
+        Math.cos(sz * 0.0105 + Math.PI * 0.78) * 0.5 +
+        Math.sin((sx - sz) * 0.0065 - 0.6) * 0.35;
+      const idx = Math.floor(Math.max(0, Math.min(0.9999, (raw + 1.35) / 2.7)) * BIOME_COUNT);
+      if (idx === targetBiome) return { x: sx, z: sz };
+    }
+  }
+  return { x: 0, z: 0 };
+}
+
 export function worldBiomeScalar(x: number, z: number): number {
+  const bx = x + biomeShiftX;
+  const bz = z + biomeShiftZ;
   const wave =
-    Math.sin(x * 0.011 - 1.1) * 0.5 +
-    Math.cos(z * 0.0105 + Math.PI * 0.78) * 0.5 +
-    Math.sin((x - z) * 0.0065 - 0.6) * 0.35;
+    Math.sin(bx * 0.011 - 1.1) * 0.5 +
+    Math.cos(bz * 0.0105 + Math.PI * 0.78) * 0.5 +
+    Math.sin((bx - bz) * 0.0065 - 0.6) * 0.35;
   const normalized = Math.max(0, Math.min(0.9999, (wave + 1.35) / 2.7));
   return normalized * BIOME_COUNT;
 }

@@ -21,10 +21,21 @@ import { buildWinterScarf, stepSpeciesQuirk } from './creatures/quirks';
 import { createSkyWonders, getClockAtmosphere } from './world/atmosphere';
 import { createChunkWorld } from './world/chunks';
 import { Director, lerpAngle } from './world/director';
+import {
+  BIOME_RING_COLORS,
+  createCampfire,
+  createEventDirector,
+  createPortalChoice,
+  createShrineChoice,
+  createWishOrbs,
+  placePortalChoice,
+  placeShrineChoice,
+  type WorldEventKind
+} from './world/events';
 import { buildHomeTree, loadMemory } from './world/memory';
 import { createStorybookScenery } from './world/scenery';
 import { kickBallTowardGoal, nudgeBall, updateSoccerHub } from './world/soccer';
-import { worldBiomeBlend, worldHeight } from './world/terrain';
+import { findBiomeOffset, setBiomeShift, worldBiomeBlend, worldHeight } from './world/terrain';
 
 const canvas = document.querySelector('canvas')!;
 const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: false });
@@ -61,6 +72,13 @@ const skyProps = buildSkyProps(scene);
 const skyWonders = createSkyWonders(scene, clock.season);
 const scenery = createStorybookScenery(scene, clock.season);
 const homeTree = buildHomeTree(scene, mem);
+const eventDirector = createEventDirector(16);
+const portalChoice = createPortalChoice(scene);
+const shrineChoice = createShrineChoice(scene);
+const campfire = createCampfire(scene);
+const wishOrbs = createWishOrbs(scene, 6);
+const spotlightIdx = Math.floor(Math.random() * 7);
+let portalFlash = 0;
 
 let darkMix = 0;
 let cloudHex = 0xffffff;
@@ -420,6 +438,156 @@ function completeTransform() {
   }
 }
 
+function warpToBiome(targetBiome: number) {
+  const off = findBiomeOffset(targetBiome);
+  setBiomeShift(off.x - px, off.z - pz);
+  lastSkyKey = -1;
+  world.refresh();
+  updateAtmosphere(px, pz);
+  portalFlash = 1.0;
+  fx.spawnBurst(new T.Vector3(px, py + 1.4, pz), 20, 'mix');
+  fx.spawnRing(new T.Vector3(px, py + 0.25, pz), BIOME_RING_COLORS[targetBiome] ?? 0xffffff, true);
+  audio.playBloomChord();
+  audio.playJellyMotif(false);
+  portalChoice.used = true;
+  portalChoice.active = false;
+  portalChoice.group.visible = false;
+  if (!reduced.matches) shake = 0.16;
+}
+
+function chooseShrine(mode: 'peace' | 'imp') {
+  if (!shrineChoice.active || shrineChoice.used) return;
+  shrineChoice.used = true;
+  shrineChoice.active = false;
+  shrineChoice.group.visible = false;
+  if (mode === 'peace') {
+    calmness = 1;
+    idleTime = 12;
+    eventDirector.force('cuddle_nap', 18);
+    applyEventStart('cuddle_nap');
+    mem.plantSprout(px, pz);
+    const newest = mem.sprouts[mem.sprouts.length - 1];
+    if (newest) homeTree.addSproutMesh(newest);
+    fx.spawnBurst(new T.Vector3(px, py + 1.5, pz), 16, 'heart');
+    fx.spawnRing(new T.Vector3(px, py + 0.2, pz), 0xffd970, true);
+    audio.playBloomChord();
+    audio.playJellyMotif(true);
+  } else {
+    idleTime = 0;
+    fx.spawnBurst(new T.Vector3(px, py + 1.5, pz), 18, 'mix');
+    fx.spawnRing(new T.Vector3(px, py + 0.2, pz), 0xc84fff, true);
+    if (!reduced.matches) shake = 0.2;
+    audio.playGiggle();
+    audio.playBoing();
+    const r = Math.random();
+    if (r < 0.34 && !activeForm && transformCharge <= 0) {
+      triggerTransform();
+    } else if (r < 0.68) {
+      eventDirector.force('bubble_gale', 15);
+      applyEventStart('bubble_gale');
+    } else {
+      for (const m of mobs) {
+        if (Math.hypot(m.x - px, m.z - pz) < 20) {
+          m.pied = 2.6;
+          m.dizzy = 2.6;
+          m.pieSplat.visible = true;
+          m.lookBack = 2.2;
+        }
+      }
+      audio.playBloop(0.6);
+    }
+  }
+}
+
+function endActiveEvent() {
+  if (portalChoice.active) {
+    portalChoice.active = false;
+    portalChoice.group.visible = false;
+  }
+  if (campfire.active) {
+    campfire.active = false;
+    campfire.group.visible = false;
+  }
+  for (const orb of wishOrbs) {
+    orb.active = false;
+    orb.mesh.visible = false;
+  }
+}
+
+function findClearHeading(baseHeading: number, dist: number, minClearance: number): number {
+  const offsets = [0, 0.32, -0.32, 0.65, -0.65, 1.0, -1.0];
+  let bestH = baseHeading;
+  let bestScore = -1;
+  for (const off of offsets) {
+    const h = baseHeading + off;
+    const tx = px - Math.sin(h) * dist;
+    const tz = pz - Math.cos(h) * dist;
+    let nearestTree = 999;
+    for (const c of world.chunks) {
+      const ox = c.cx * 28;
+      const oz = c.cz * 28;
+      if (Math.abs(ox - tx) > 22 || Math.abs(oz - tz) > 22) continue;
+      for (const p of c.plan.props) {
+        if (p.kind !== 'tree') continue;
+        const d = Math.hypot(tx - (ox + p.x), tz - (oz + p.z));
+        if (d < nearestTree) nearestTree = d;
+      }
+    }
+    if (nearestTree >= minClearance) return h;
+    if (nearestTree > bestScore) {
+      bestScore = nearestTree;
+      bestH = h;
+    }
+  }
+  return bestH;
+}
+
+function applyEventStart(kind: Exclude<WorldEventKind, 'none'>) {
+  endActiveEvent();
+  const h = director.heading;
+  const fxDir = -Math.sin(h);
+  const fzDir = -Math.cos(h);
+  if (kind === 'portal_bloom') {
+    const clearH = findClearHeading(h, 15, 6.2);
+    placePortalChoice(portalChoice, px, pz, clearH, currentBiome);
+    director.heading = lerpAngle(director.heading, clearH, 0.55);
+    audio.playBloomChord();
+  } else if (kind === 'shooting_shower') {
+    for (let i = 0; i < wishOrbs.length; i++) {
+      const orb = wishOrbs[i];
+      const side = (i - (wishOrbs.length - 1) * 0.5) * 2.1;
+      const dist = 10 + i * 2.8 + Math.random() * 2;
+      orb.x = px + fxDir * dist + fzDir * side;
+      orb.z = pz + fzDir * dist - fxDir * side;
+      orb.y = worldHeight(orb.x, orb.z) + 12 + i * 1.4 + Math.random() * 4;
+      orb.vy = -2.4 - Math.random() * 0.6;
+      orb.active = true;
+      orb.mesh.position.set(orb.x, orb.y, orb.z);
+      orb.mesh.visible = true;
+    }
+    audio.playJellyMotif(true);
+  } else if (kind === 'campfire_circle') {
+    const clearH = findClearHeading(h, 10, 4.8);
+    const cx = px - Math.sin(clearH) * 10;
+    const cz = pz - Math.cos(clearH) * 10;
+    campfire.x = cx;
+    campfire.z = cz;
+    campfire.group.position.set(cx, worldHeight(cx, cz), cz);
+    campfire.group.visible = true;
+    campfire.active = true;
+    director.startOrbit(cx, cz, 9);
+    audio.playJellyMotif(true);
+  } else if (kind === 'cuddle_nap') {
+    director.startOrbit(px + fxDir * 4.5, pz + fzDir * 4.5, 8);
+    audio.playBloomChord();
+  } else if (kind === 'parade_conga') {
+    audio.react('dance');
+    audio.playJellyMotif(false);
+  } else if (kind === 'bubble_gale') {
+    audio.playWhoosh();
+  }
+}
+
 function knockMob(m: MobEntity, dirX: number, dirZ: number) {
   if (m.tumble > 0 || m.floatBubble > 0) return;
   const len = Math.hypot(dirX, dirZ) || 1;
@@ -471,6 +639,32 @@ function handleTap(sx: number, sy: number) {
   if (sx < innerWidth * 0.5) pawL = 1;
   else pawR = 1;
   ray.setFromCamera(new T.Vector2((sx / innerWidth) * 2 - 1, 1 - (sy / innerHeight) * 2), camera);
+
+  // Check diegetic Shrine Orbs & Twin Biome Portal Rings first
+  if (shrineChoice.active && !shrineChoice.used) {
+    const pD = ray.intersectObject(shrineChoice.peaceOrb, true)[0]?.distance ?? Infinity;
+    const iD = ray.intersectObject(shrineChoice.impOrb, true)[0]?.distance ?? Infinity;
+    if (pD < 32 && pD <= iD) {
+      chooseShrine('peace');
+      return;
+    }
+    if (iD < 32) {
+      chooseShrine('imp');
+      return;
+    }
+  }
+  if (portalChoice.active && !portalChoice.used) {
+    const lD = ray.intersectObject(portalChoice.leftRing, true)[0]?.distance ?? Infinity;
+    const rD = ray.intersectObject(portalChoice.rightRing, true)[0]?.distance ?? Infinity;
+    if (lD < 36 && lD <= rD) {
+      warpToBiome(portalChoice.leftBiome);
+      return;
+    }
+    if (rD < 36) {
+      warpToBiome(portalChoice.rightBiome);
+      return;
+    }
+  }
 
   // Check soap bubbles first
   const bubble = fx.bubbles
@@ -614,6 +808,15 @@ window.addEventListener('keydown', (e) => {
     audio.playWhoosh();
   }
   if (e.key === 't') triggerTransform();
+  if (e.key === 'e') {
+    const next = eventDirector.pickNext();
+    eventDirector.force(next);
+    applyEventStart(next);
+  }
+  if (e.key === 'p') {
+    eventDirector.force('portal_bloom');
+    applyEventStart('portal_bloom');
+  }
   if (e.key === 'm') audio.toggleMute();
 });
 
@@ -778,6 +981,90 @@ function frame(now: number) {
   skyWonders.update(time, dt, px, pz, darkMix, clock.season);
   scenery.update(time, px, pz, clock.season, darkMix, currentBiome);
   homeTree.update(time);
+
+  // Dynamic soulful world events, twin biome portals, and peace/mischief shrines!
+  if (welcomeTimer <= 0 && transformCharge <= 0) {
+    const ev = eventDirector.tick(dt);
+    if (ev === 'start' && eventDirector.active !== 'none') {
+      applyEventStart(eventDirector.active);
+    } else if (ev === 'end') {
+      endActiveEvent();
+    }
+    eventDirector.shrineCooldown -= dt;
+    if (eventDirector.shrineCooldown <= 0 && !shrineChoice.active && !portalChoice.active && !campfire.active) {
+      const clearH = findClearHeading(director.heading, 12, 5.0);
+      placeShrineChoice(shrineChoice, px, pz, clearH);
+      eventDirector.shrineCooldown = 48 + Math.random() * 28;
+      audio.playJellyMotif(true);
+    }
+  }
+  if (portalChoice.active && !portalChoice.used) {
+    const pulse = 1 + Math.sin(time * 3.8) * 0.055;
+    portalChoice.leftRing.scale.setScalar(pulse);
+    portalChoice.rightRing.scale.setScalar(1 + Math.sin(time * 3.8 + 1.4) * 0.055);
+    portalChoice.leftRing.rotation.z = time * 0.55;
+    portalChoice.rightRing.rotation.z = -time * 0.55;
+    if (Math.hypot(px - portalChoice.leftPos.x, pz - portalChoice.leftPos.z) < 2.65) {
+      warpToBiome(portalChoice.leftBiome);
+    } else if (Math.hypot(px - portalChoice.rightPos.x, pz - portalChoice.rightPos.z) < 2.65) {
+      warpToBiome(portalChoice.rightBiome);
+    }
+  }
+  if (shrineChoice.active && !shrineChoice.used) {
+    shrineChoice.peaceOrb.rotation.y = time * 1.4;
+    shrineChoice.peaceOrb.position.y = 1.85 + Math.sin(time * 2.6) * 0.16;
+    shrineChoice.impOrb.rotation.y = -time * 2.1;
+    shrineChoice.impOrb.position.y = 1.85 + Math.sin(time * 3.1 + 1.5) * 0.16;
+    if (Math.hypot(px - shrineChoice.peacePos.x, pz - shrineChoice.peacePos.z) < 2.2) {
+      chooseShrine('peace');
+    } else if (Math.hypot(px - shrineChoice.impPos.x, pz - shrineChoice.impPos.z) < 2.2) {
+      chooseShrine('imp');
+    } else if (Math.hypot(px - shrineChoice.group.position.x, pz - shrineChoice.group.position.z) > 42) {
+      shrineChoice.active = false;
+      shrineChoice.group.visible = false;
+    }
+  }
+  for (const orb of wishOrbs) {
+    if (!orb.active) continue;
+    const og = worldHeight(orb.x, orb.z) + 0.65;
+    if (orb.y > og) {
+      orb.y = Math.max(og, orb.y + orb.vy * dt);
+      if (Math.random() < 0.16) fx.spawnBurst(new T.Vector3(orb.x, orb.y, orb.z), 1, 'star');
+    } else {
+      orb.y = og + Math.sin(time * 3.6 + orb.x) * 0.16;
+    }
+    orb.mesh.position.set(orb.x, orb.y, orb.z);
+    orb.mesh.rotation.y += dt * 2.4;
+    orb.mesh.rotation.x += dt * 1.1;
+    if (Math.hypot(px - orb.x, pz - orb.z) < 2.35) {
+      orb.active = false;
+      orb.mesh.visible = false;
+      mem.plantSprout(orb.x, orb.z);
+      const newest = mem.sprouts[mem.sprouts.length - 1];
+      if (newest) homeTree.addSproutMesh(newest);
+      addJuice(0.2, new T.Vector3(orb.x, orb.y, orb.z), 'star', 0.06, 0);
+      audio.playBloomChord();
+    }
+  }
+  if (campfire.active) {
+    campfire.flame.scale.set(
+      0.92 + Math.sin(time * 13) * 0.12,
+      0.88 + Math.cos(time * 17) * 0.16,
+      0.92 + Math.sin(time * 11 + 1) * 0.12
+    );
+    campfire.ring.scale.setScalar(1 + Math.sin(time * 2.8) * 0.06);
+  }
+  if (eventDirector.active === 'bubble_gale' && Math.random() < 0.22) {
+    const spread = (Math.random() - 0.5) * 9;
+    const dist = 5 + Math.random() * 9;
+    fx.spawnBubble(
+      px + fxDir * dist + fzDir * spread,
+      py + 0.9 + Math.random() * 2.4,
+      pz + fzDir * dist - fxDir * spread,
+      0.32 + Math.random() * 0.28
+    );
+  }
+
   const beat = audio.getBeatState();
   ambient.intensity = 1.65 + beat.beatPulse * (feverActive > 0 ? 0.28 : 0.14) + (feverActive > 0 ? 0.18 : 0);
 
@@ -1033,9 +1320,27 @@ function frame(now: number) {
     } else {
       let tx = m.x;
       let tz = m.z;
-      if (m.isCore) {
-        const spread = (i - 3) * 0.42;
-        const leadDist = 6.2 + (i % 3) * 2.5 + (m.zoomie > 0 ? 5.5 : 0);
+      const ev = eventDirector.active;
+      const eventSleepy = ev === 'cuddle_nap' && m.isCore;
+      if (ev === 'campfire_circle' && campfire.active) {
+        const ang = (i / mobs.length) * Math.PI * 2 + Math.sin(time * 0.2) * 0.1;
+        const rad = m.isCore ? 3.5 : 5.2;
+        tx = campfire.x + Math.cos(ang) * rad;
+        tz = campfire.z + Math.sin(ang) * rad;
+      } else if (ev === 'cuddle_nap' && m.isCore) {
+        const ang = (i / coreSpecies.length) * Math.PI * 2;
+        const rad = 2.0;
+        tx = px + fxDir * 4.5 + Math.cos(ang) * rad;
+        tz = pz + fzDir * 4.5 + Math.sin(ang) * rad;
+      } else if (ev === 'parade_conga' && m.isCore) {
+        const followDist = 4.2 + i * 1.95;
+        const wiggle = Math.sin(time * 4.2 - i * 0.85) * 0.95;
+        tx = px + fxDir * followDist + fzDir * wiggle;
+        tz = pz + fzDir * followDist - fxDir * wiggle;
+      } else if (m.isCore) {
+        const isSpot = i === spotlightIdx;
+        const spread = (i - 3) * (isSpot ? 0.26 : 0.42);
+        const leadDist = (isSpot ? 4.8 : 6.2 + (i % 3) * 2.5) + (m.zoomie > 0 ? 5.5 : 0);
         const h = heading + spread + Math.sin(time * 0.4 + i) * 0.28;
         tx = px - Math.sin(h) * leadDist;
         tz = pz - Math.cos(h) * leadDist;
@@ -1058,31 +1363,35 @@ function frame(now: number) {
       const dx = tx - m.x;
       const dz = tz - m.z;
       const moveD = Math.hypot(dx, dz) || 1;
-      const spd = Math.min(moveD * 1.5, m.isCore ? 6.5 - calmness * 1.2 : m.zoomie > 0 ? 7.2 : 2.9);
-      if (moveD > 0.25 && !q.sleepy) {
+      const spd = Math.min(moveD * 1.5, m.isCore ? 6.5 - (eventSleepy ? 2.4 : calmness * 1.2) : m.zoomie > 0 ? 7.2 : 2.9);
+      if (moveD > 0.25 && !q.sleepy && !(eventSleepy && moveD < 1.2)) {
         m.x += (dx / moveD) * spd * dt;
         m.z += (dz / moveD) * spd * dt;
       }
-      const facePlayer = m.pied > 0 || m.pancake > 0;
-      const wantH = facePlayer
-        ? Math.atan2(px - m.x, pz - m.z)
-        : Math.atan2(dx, dz);
+      const faceCenter = ev === 'campfire_circle' && campfire.active;
+      const facePlayer = m.pied > 0 || m.pancake > 0 || eventSleepy;
+      const wantH = faceCenter
+        ? Math.atan2(campfire.x - m.x, campfire.z - m.z)
+        : facePlayer
+          ? Math.atan2(px - m.x, pz - m.z)
+          : Math.atan2(dx, dz);
       m.heading = lerpAngle(m.heading, wantH, 1 - Math.exp(-7 * dt));
     }
 
     const mg = worldHeight(m.x, m.z);
     m.prevGroundY = mg;
-    const hopFreq = feverActive > 0 ? 8.5 : m.scared > 0 ? 13 : q.sleepy ? 1.5 : 4.8;
+    const isSleeping = q.sleepy || (eventDirector.active === 'cuddle_nap' && m.isCore);
+    const hopFreq = feverActive > 0 || eventDirector.active === 'parade_conga' ? 8.5 : m.scared > 0 ? 13 : isSleeping ? 1.5 : 4.8;
     const hop = Math.abs(Math.sin(time * hopFreq + i));
     const flyLift = m.isFlying ? 1.05 + Math.sin(time * 2.8 + i) * 0.28 : 0;
     const bubbleLift = m.floatBubble > 0 ? 1.6 + Math.sin(time * 2.6 + i) * 0.35 : 0;
     const tumbleLift = m.tumble > 0 ? Math.sin((Math.PI * m.tumble) / 1.18) * 1.0 : 0;
     const scareHop = m.scared > 0 ? hop * 0.55 : 0;
-    const lift = hop * (m.isCore ? 0.42 : 0.28) + flyLift + bubbleLift + tumbleLift + scareHop + q.extraLift + Math.sin(m.boop * 3) * 0.9;
+    const lift = hop * (isSleeping ? 0.08 : m.isCore ? 0.42 : 0.28) + flyLift + bubbleLift + tumbleLift + scareHop + q.extraLift + Math.sin(m.boop * 3) * 0.9;
     m.rig.root.visible = !q.hideGhost;
     m.rig.root.position.set(m.x, mg + m.size * (m.pancake > 0 ? 0.22 : 0.92) + lift, m.z);
-    m.rig.dreamBubble.visible = q.sleepy;
-    if (q.pollen) fx.spawnBurst(m.rig.root.position, 1, 'star');
+    m.rig.dreamBubble.visible = isSleeping;
+    if (q.pollen || (i === spotlightIdx && Math.random() < 0.018)) fx.spawnBurst(m.rig.root.position, 1, 'star');
 
     if (m.pancake > 0) {
       const wob = Math.sin(time * 18 + i) * 0.1;
@@ -1100,7 +1409,7 @@ function frame(now: number) {
       m.rig.root.rotation.x = m.zoomie > 0 || q.bellySlide ? 0.38 : 0;
       m.rig.root.rotation.y = m.heading;
       m.rig.root.rotation.z =
-        m.pied > 0 ? Math.sin(time * 18 + i) * 0.26 : m.lookBack > 0 ? Math.sin(time * 14 + i) * 0.32 : m.scared > 0 ? Math.sin(time * 18 + i) * 0.22 : Math.sin(time * 4.5 + i) * 0.1;
+        m.pied > 0 ? Math.sin(time * 18 + i) * 0.26 : m.lookBack > 0 ? Math.sin(time * 14 + i) * 0.32 : m.scared > 0 ? Math.sin(time * 18 + i) * 0.22 : eventDirector.active === 'parade_conga' ? Math.sin(time * 8 + i) * 0.24 : Math.sin(time * 4.5 + i) * 0.1;
     }
 
     m.rig.ears.forEach((ear, j) => (ear.rotation.z = (j ? 1 : -1) * (0.18 + hop * 0.2 + (m.scared > 0 ? 0.55 : 0))));
@@ -1112,7 +1421,7 @@ function frame(now: number) {
 
     setPetMood3D(
       m.rig,
-      q.sleepy ? 'sleepy' : m.chew ? 'chomp' : m.boop || m.tumble || m.pancake || m.pied || m.scared > 0 ? 'boop' : joy || feverActive > 0 || m.lookBack || welcomeTimer > 0 ? 'happy' : 'chill',
+      isSleeping ? 'sleepy' : m.chew ? 'chomp' : m.boop || m.tumble || m.pancake || m.pied || m.scared > 0 ? 'boop' : joy || feverActive > 0 || m.lookBack || welcomeTimer > 0 || eventDirector.active === 'parade_conga' ? 'happy' : 'chill',
       (time + i) % 3.8 < 0.11,
       m.species === 'duck'
     );
@@ -1215,7 +1524,14 @@ function frame(now: number) {
   } else if (smudge.style.opacity !== '0') {
     smudge.style.opacity = '0';
   }
-  const glowOp = feverActive > 0 ? (0.3 + beat.beatPulse * 0.14).toFixed(3) : activeForm ? '0.16' : '0';
+  portalFlash = Math.max(0, portalFlash - dt * 1.45);
+  const glowOp = portalFlash > 0.02
+    ? Math.min(0.65, portalFlash * 0.55).toFixed(3)
+    : feverActive > 0
+      ? (0.3 + beat.beatPulse * 0.14).toFixed(3)
+      : activeForm
+        ? '0.16'
+        : '0';
   if (feverGlow.style.opacity !== glowOp) feverGlow.style.opacity = glowOp;
 
   // Keep particle simulation steady
