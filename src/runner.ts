@@ -6,6 +6,16 @@ import {CalmAudio} from './audio';
 import {createPet3D,createSkyTexture,createTreat3D,setPetMood3D} from './models';
 import {THEMES_3D as themes} from './themes';
 import {FxManager3D} from './fx';
+import {
+  KEEPSAKES,
+  buildEggPickup,
+  buildFrostingArch,
+  buildJellySpring,
+  buildKeepsakeMesh,
+  buildSkyProps,
+  buildSnackCluster,
+  type Keepsake
+} from './props';
 import {passLead,transition,trail,length,laneWidth,gesture,contact} from './trail';
 
 const canvas=document.querySelector('canvas')!;
@@ -13,6 +23,8 @@ const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false});
 renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));
 const camera=new T.PerspectiveCamera(74,1,.06,96);
 const scene=new T.Scene(),fx=new FxManager3D(scene),audio=new CalmAudio();
+const skyProps=buildSkyProps(scene);
+let darkMix=0,baseFov=65,cloudHex=0xffffff;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const fog=new T.Fog(themes[0].fogColor,14,60);
 scene.fog=fog;
@@ -35,6 +47,8 @@ function daylight(distance:number){
   brush.globalAlpha=1;brush.drawImage(skies[a],0,0);
   brush.globalAlpha=step/90;brush.drawImage(skies[b],0,0);
   sky.needsUpdate=true;
+  darkMix=(themes[a].isDark?1:0)*(1-mix)+(themes[b].isDark?1:0)*mix;
+  cloudHex=mix>.5?themes[b].cloudColor:themes[a].cloudColor;
   for(const [light,key] of [[fog.color,'fogColor'],[ambient.color,'hemiSky'],[ambient.groundColor,'hemiGround'],[sun.color,'keyColor']] as const){
     light.setHex(themes[a][key]).lerp(targetColor.setHex(themes[b][key]),mix);
   }
@@ -46,7 +60,8 @@ scene.add(ambient,sun);
 function fit(){
   renderer.setSize(innerWidth,innerHeight,false);
   camera.aspect=innerWidth/innerHeight;
-  camera.fov=camera.aspect<.7?79:65;
+  baseFov=camera.aspect<.7?79:65;
+  camera.fov=baseFov;
   camera.updateProjectionMatrix();
 }
 fit();
@@ -88,16 +103,17 @@ function section(){
   group.add(trees);
   const item=new T.Group();
   group.add(item);
-  const berry=createTreat3D('macaron');
-  berry.scale.setScalar(1.18);berry.rotation.z=.34;
-  const pad=new T.Mesh(sphere,new T.MeshStandardMaterial({color:0xf7528d}));
-  pad.scale.set(.86,.5,.62);
-  const bow=new T.Mesh(new T.TorusGeometry(.92,.18,10,28,Math.PI),new T.MeshStandardMaterial({color:0x7752bc}));
+  const berry=buildSnackCluster();
+  const pad=buildJellySpring();
+  const bow=buildFrostingArch();
   item.add(berry,pad,bow);
-  let id=-Infinity,used=false,base=0;
+  const egg=buildEggPickup();
+  egg.visible=false;
+  group.add(egg);
+  let id=-Infinity,used=false,eggUsed=false,eggLane=1,base=0;
   let data=route.piece(0);
   function build(n:number){
-    id=n;used=false;
+    id=n;used=false;eggUsed=false;
     data=route.piece(n);
     const {roll,biome,kind,lane}=data;
     const pal=palettes[biome], start=n*length;
@@ -174,18 +190,41 @@ function section(){
     berry.visible=kind==='fruit';pad.visible=kind==='spring';bow.visible=kind==='canopy';
     item.visible=true;
     item.position.set(route.x(start+7)-base+lane*laneWidth,route.y(start+7),-7);
-    berry.position.y=.9;pad.position.y=.15;bow.position.y=.65;
+    berry.position.y=.94;pad.position.y=.21;bow.position.y=0;
+    eggLane=lane===0?(n%2?1:-1):-lane;
+    egg.visible=n>0 && n%4===3;
+    egg.position.set(route.x(start+7)-base+eggLane*laneWidth,route.y(start+7)+.78,-7);
   }
   return (n:number,s:number)=>{
     if(id!==n)build(n);
     group.position.set(base-route.x(s),-route.y(s),s-n*length);
-    berry.rotation.x=.4*Math.sin(time*2);
+    berry.rotation.y=time*1.5;
+    berry.rotation.x=.22*Math.sin(time*2);
     berry.position.y=.94+.13*Math.sin(time*4);
+    const sp=1+.045*Math.sin(time*4.2);
+    pad.scale.set(.42*sp,.38/sp,.38*sp);
+    if(egg.visible){
+      egg.rotation.y=time*1.6;
+      egg.rotation.z=.12*Math.sin(time*3);
+      egg.position.y=route.y(n*length+7)+.78+.12*Math.sin(time*3.4);
+    }
     const ahead=n*length+7-s;
+    if(!pace.stopped && !eggUsed && egg.visible && ahead<1.12 && ahead>-.3 && Math.abs(offset-eggLane*laneWidth)<.85){
+      eggUsed=true;egg.visible=false;
+      const leader=friends.reduce((a,b)=>a.distance<b.distance?a:b);
+      const cur=memories.hats.get(leader.species);
+      const nextHat=KEEPSAKES[(KEEPSAKES.indexOf(cur as Keepsake)+1)%KEEPSAKES.length];
+      memories.unlockHat(leader.species,nextHat);
+      attachHat(leader,nextHat);
+      leader.boop=.9;joy=2;
+      fx.spawnBurst(new T.Vector3(offset,.9,-2.2),8,'star');
+      fx.spawnBurst(leader.rig.root.position,10,'heart');
+      audio.playBloomChord();
+    }
     if(!pace.stopped && !used && ahead<1.12 && ahead>-.3 && Math.abs(offset-data.lane*laneWidth)<.82){
       used=true;item.visible=false;
       const result=contact(data.kind,height,slide>0);
-      if(result==='bounce'){jump(7.6);audio.playBoing()}
+      if(result==='bounce'){jump(7.6);audio.playBoing();audio.playWhoosh()}
       else if(result==='squish'){slide=.56;audio.playBloop();audio.react('flustered')}
       else{
         fx.spawnBurst(new T.Vector3(offset,1,-2.5),7,result==='collect'?'heart':'star');
@@ -201,9 +240,13 @@ const memories=album();
 const cast=[memories.buddy,...speciesList.filter(s=>s!==memories.buddy)];
 const blossomColors=[0xff5898,0xffa351,0x8063f6,0x4bcfbd,0xff7262,0x6cbfff,0xed74ff];
 const centerMaterial=new T.MeshStandardMaterial({color:0xffdd64});
+function attachHat(f:{hatSlot:T.Group},hat:Keepsake){
+  while(f.hatSlot.children.length)f.hatSlot.remove(f.hatSlot.children[0]);
+  f.hatSlot.add(buildKeepsakeMesh(hat));
+}
 const friends=cast.map((species,i)=>{
   const rig=createPet3D(species,themes[0].petColors[speciesList.indexOf(species)]);
-  const shade=new T.Mesh(new T.CircleGeometry(1,18),new T.MeshBasicMaterial({color:0x673468,transparent:true,opacity:.2}));
+  const shade=new T.Mesh(new T.CircleGeometry(1,18),new T.MeshBasicMaterial({color:0x673468,transparent:true,opacity:.22}));
   shade.rotation.x=-Math.PI/2;
   scene.add(rig.root,shade);
   const flower=new T.Group();
@@ -218,11 +261,24 @@ const friends=cast.map((species,i)=>{
   }
   flower.position.set(.68,.85,.68);
   flower.visible=memories.flowers.has(species);
-  rig.root.add(flower);
-  return {rig,shade,species,flower,lead:4.9+i*3.2,distance:4.9+i*3.2,side:0,boop:0,chew:0,tease:0,lastTap:-10};
+  const hatSlot=new T.Group();
+  rig.root.add(flower,hatSlot);
+  const savedHat=memories.hats.get(species);
+  if(savedHat)attachHat({hatSlot},savedHat as Keepsake);
+  return {rig,shade,species,flower,hatSlot,lead:4.9+i*3.2,distance:4.9+i*3.2,side:0,boop:0,chew:0,tease:0,lastTap:-10};
 });
-let crouch=0,time=0,s=0,offset=0,lane=0,height=0,vy=0,slide=0,joy=0,region=-1;
+let crouch=0,time=0,s=0,offset=0,lane=0,height=0,vy=0,slide=0,joy=0,region=-1,smudgeTime=0;
 const pace=paceControl(()=>audio.unlock());
+const portal=document.createElement('a');
+portal.className='portal';
+portal.href='?islands';
+portal.setAttribute('aria-label','Toybox island');
+portal.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7.5"/><path d="M5.2 14.5c2.2-1.8 4.5-2.5 6.8-2.5s4.6.7 6.8 2.5"/><path d="M9 12a5.5 5.5 0 0 1 3-6.5A5.5 5.5 0 0 1 15 12"/></svg>';
+portal.oncontextmenu=e=>e.preventDefault();
+const smudge=document.createElement('div');
+smudge.className='smudge';
+smudge.setAttribute('aria-hidden','true');
+document.body.append(portal,smudge);
 const ball=new T.Mesh(sphere,new T.MeshStandardMaterial({color:0xffae24,roughness:.24}));
 ball.scale.setScalar(.31);
 const stripe=new T.Mesh(new T.TorusGeometry(.96,.11,8,24),new T.MeshBasicMaterial({color:0xfff9df}));
@@ -279,9 +335,9 @@ function playCatch(dt:number){
   if(volley.flight==='offer'){
     camera.getWorldDirection(toward);
     right.crossVectors(toward,camera.up).normalize();
-    const shift=(shot%2?1:-1)*Math.min(.42,.78*camera.aspect);
+    const shift=(shot%2?1:-1)*Math.min(.54,.88*camera.aspect);
     target.copy(camera.position).addScaledVector(toward,2.05).addScaledVector(right,shift);
-    target.y-=.61;
+    target.y-=.52;
     ball.position.lerpVectors(launch,target,1-(1-t)**2);
     const style=speciesList.indexOf(partner.species)%3;
     const arc=style===0?.87:style===1?.5:.64;
@@ -424,8 +480,8 @@ function input(e:PointerEvent){
   pointer=null;pace.release();
   if(action==='tap'){tap(x,y);return}
 
-  if(action==='jump')jump(6.9);
-  if(action==='slide'){slide=.85;vy=Math.min(vy,-5)}
+  if(action==='jump'){jump(6.9);audio.playWhoosh()}
+  if(action==='slide'){slide=.85;vy=Math.min(vy,-5);audio.playWhoosh()}
   if(action==='left')lane=Math.max(-1,lane-1);
   if(action==='right')lane=Math.min(1,lane+1);
 }
@@ -440,8 +496,8 @@ document.onvisibilitychange=()=>{
 window.addEventListener('keydown',e=>{
   if(e.key==='ArrowLeft')lane=Math.max(-1,lane-1);
   if(e.key==='ArrowRight')lane=Math.min(1,lane+1);
-  if(e.key==='ArrowUp')jump(6.9);
-  if(e.key==='ArrowDown')slide=.85;
+  if(e.key==='ArrowUp'){jump(6.9);audio.playWhoosh()}
+  if(e.key==='ArrowDown'){slide=.85;audio.playWhoosh()}
 
   if(e.key==='m')audio.toggleMute();
 });
@@ -459,19 +515,29 @@ function frame(now:number){
   s+=speed*dt;
   offset+=(lane*laneWidth-offset)*(1-Math.exp(-12*dt));
   slide=Math.max(0,slide-dt);joy=Math.max(0,joy-dt);
+  const prevHeight=height;
   vy-=17*dt;height=Math.max(0,height+vy*dt);
-  if(!height)vy=0;
+  if(!height){
+    vy=0;
+    if(prevHeight>.08){
+      fx.spawnRing(new T.Vector3(offset,.05,-1.2),0xffffff,true);
+      audio.playStep();
+    }
+  }
   const index=Math.floor(s/length);
   const next=Math.floor(index/9);
   if(next!==region){
+    const first=region===-1;
     region=next;
     const b=route.world(region);
-
     audio.react((['dance','chase','sneaky','dash'] as const)[b]);
+    if(!first)audio.playBiomeChime();
   }
   daylight(s);
+  skyProps.update(time,darkMix,cloudHex);
   for(let n=index-1;n<index+8;n++)sections[(n+9)%9](n,s);
   const beat=audio.getBeatState();
+  ambient.intensity=1.7+beat.beatPulse*.14;
   friends.forEach((f,i)=>{
     const {rig,lead,shade}=f;
     f.boop=Math.max(0,f.boop-dt);
@@ -513,7 +579,13 @@ function frame(now:number){
       ? 1-T.MathUtils.smoothstep(clearance,0,2.3) : 0;
     const size=.635+.012*i;
     const lift=leap*1.18-size*squash*.8+over*(toy.kind==='spring'?1:1.75)+(parade?.56:.31-.19*rest)*hop+1.5*Math.sin(f.boop*2.85);
-    rig.root.position.set(px,ground+size*.92+lift,-gap);
+    const piggyback=i===1 && parade && !reduced.matches && !f.tease && !f.boop && !friends[0].tease;
+    if(piggyback){
+      const lp=friends[0].rig.root.position;
+      rig.root.position.set(lp.x,lp.y+.82,lp.z);
+    }else{
+      rig.root.position.set(px,ground+size*.92+lift,-gap);
+    }
     rig.root.scale.set(size*(1+squash*.64),size*(.92+.11*hop+.07*beat.beatPulse-squash+.13*leap),size);
     if(race?.it&&cue.phase>=2.94&&cue.phase-dt<2.94){
       fx.spawnRing(new T.Vector3(px,ground+.06,-gap),0xfff0ba,true);
@@ -526,20 +598,42 @@ function frame(now:number){
       for(const dir of [-1,0,1])fx.spawnBubble(px+dir*.53,ground+1.1,-gap+.75,.27);
       fx.spawnBurst(rig.root.position,4,'heart');
       audio.playGiggle();
+      smudgeTime=1.65;
     }
-    rig.root.rotation.z=(race?.lean||0)+.13*Math.sin(time*5.2+i)+f.boop*5.71;
+    rig.root.rotation.z=piggyback
+      ? -friends[0].rig.root.rotation.z*1.2+.12*Math.sin(time*6.2)
+      : (race?.lean||0)+.13*Math.sin(time*5.2+i)+f.boop*5.71;
     rig.ears.forEach((ear,j)=>ear.rotation.z=(j?1:-1)*(.18+.18*hop+.72*brake));
     rig.wings.forEach((w,j)=>w.rotation.z=(j?1:-1)*(.1+.45*hop));
     if(rig.tail)rig.tail.rotation.y=.65*Math.sin(time*7+i);
     rig.tentacles.forEach((t,j)=>t.rotation.x=Math.sin(time*6+j)*.36);
     rig.gills.forEach((g,j)=>g.rotation.y=Math.sin(time*7+j)*.24);
     setPetMood3D(rig,f.chew?'chomp':f.boop||brake>.22?'boop':joy||parade||f.tease||leap>.1?'happy':'chill',(time+i)%3.8<.11,f.species==='duck');
+    shade.visible=!piggyback;
+    const shScale=Math.max(.42,1-Math.max(0,lift)*.24);
     shade.position.set(px,ground+.05,-gap);
-    shade.scale.set(size,size*.68,1);
+    shade.scale.set(size*shScale,size*.68*shScale,1);
+    (shade.material as T.MeshBasicMaterial).opacity=.22*shScale;
   });
+  if(smudgeTime>0){
+    smudgeTime=Math.max(0,smudgeTime-dt);
+    const a=Math.min(1,smudgeTime/.85);
+    smudge.style.opacity=(a*.88).toFixed(3);
+    smudge.style.transform=`scale(${(.88+(1-a)*.22).toFixed(3)})`;
+  }else if(smudge.style.opacity!=='0'){
+    smudge.style.opacity='0';
+  }
   crouch+=((slide>0?.93:0)-crouch)*(1-Math.exp(-17*dt));
-  camera.position.set(offset,1.83+height-crouch,0);
+  const bob=reduced.matches?0:Math.sin(s*2.1)*.042*(1-rest)*(height===0&&slide===0?1:0);
+  camera.position.set(offset,1.83+height-crouch+bob,0);
   camera.lookAt(route.x(s+8)-route.x(s)+offset*.62,route.y(s+8)-route.y(s)+.39+height*.72,-8);
+  if(!reduced.matches){
+    const targetFov=baseFov+Math.max(0,(speed-4.8)*1.5)+(height>.2?height*1.6:0);
+    if(Math.abs(targetFov-camera.fov)>.04){
+      camera.fov+=(targetFov-camera.fov)*(1-Math.exp(-6*dt));
+      camera.updateProjectionMatrix();
+    }
+  }
   activities(dt);
   // Keep the existing particle simulation at its intended pace on 60/90/120Hz phones.
   elapsed+=dt;

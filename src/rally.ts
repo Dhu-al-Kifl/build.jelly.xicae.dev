@@ -4,20 +4,34 @@ const key='jelly.playmates.v1';
 const known=(value:unknown):value is Species=>species.some(s=>s===value);
 
 // Only store a companion and its keepsakes, never activity timestamps.
+const knownHat = (v: unknown): v is string => v === 'bow' || v === 'star' || v === 'halo' || v === 'crown';
 export function album(){
   let buddy:Species='bunny';
   const flowers=new Set<Species>();
+  const hats=new Map<Species,string>();
   try{
     const saved=JSON.parse(localStorage.getItem(key)||'null');
     if(known(saved?.buddy))buddy=saved.buddy;
     if(Array.isArray(saved?.flowers))for(const pet of saved.flowers)if(known(pet))flowers.add(pet);
+    if(saved?.hats && typeof saved.hats==='object'){
+      for(const [pet,hat] of Object.entries(saved.hats))if(known(pet) && knownHat(hat))hats.set(pet,hat);
+    }
   }catch{/* Private browsing can disable storage. */}
+  function save(){
+    try{
+      localStorage.setItem(key,JSON.stringify({buddy,flowers:[...flowers],hats:Object.fromEntries(hats)}));
+    }catch{}
+  }
   function remember(pet:Species,bloom=false){
     buddy=pet;
     if(bloom)flowers.add(pet);
-    try{localStorage.setItem(key,JSON.stringify({buddy,flowers:[...flowers]}))}catch{}
+    save();
   }
-  return {get buddy(){return buddy},flowers,remember};
+  function unlockHat(pet:Species,hat:string){
+    if(knownHat(hat))hats.set(pet,hat);
+    save();
+  }
+  return {get buddy(){return buddy},flowers,hats,remember,unlockHat};
 }
 
 export function rally(){

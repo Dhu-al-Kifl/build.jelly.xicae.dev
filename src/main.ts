@@ -462,6 +462,16 @@ canvas.addEventListener('pointerdown',e=>{
   if(!walk)tap(e);
 });
 const pace=walk?paceControl(()=>audio.unlock()):null;
+{
+  const back=document.createElement('a');
+  back.className='portal';
+  back.href='./';
+  back.setAttribute('aria-label','Trail');
+  back.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 19c1-4 4.2-6.5 4.2-10S8.5 5.5 10.5 5"/><path d="M18 19c-1-4-4.2-6.5-4.2-10s1.7-3.5-.3-4"/><path d="M12 16.5v-1.2M12 12v-1"/></svg>';
+  if(!walk)back.style.right='max(14px,env(safe-area-inset-right))';
+  back.oncontextmenu=e=>e.preventDefault();
+  document.body.append(back);
+}
 const move=walk?roam(canvas,camera,nextIsland,tap,()=>!!pace?.parked):null;
 function tap(e:PointerEvent){
   toNDC(e.clientX, e.clientY);

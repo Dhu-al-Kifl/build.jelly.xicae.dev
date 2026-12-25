@@ -29,6 +29,10 @@ export class CalmAudio {
   private bar=0;
   private hypeBars=0;
   private lastPopAt=0;
+  private analyser: AnalyserNode | null = null;
+  private freqData: Uint8Array<ArrayBuffer> | null = null;
+  private energy = 0;
+  private beatPeak = 0.28;
 
   react(mood:Mood){this.score?.react(mood)}
 
@@ -91,12 +95,25 @@ export class CalmAudio {
     const bar=Math.floor(beats/4);
     this.hypeBars=Math.max(0,this.hypeBars-(bar-this.bar));
     this.bar=bar;
-    const beatPulse=Math.max(0,1-(beats%1)/.72);
-    const halfPulse=Math.max(0,1-((beats+.5)%1)/.48);
+    let beatPulse=Math.pow(Math.max(0,1-(beats%1)/.72), 2.2);
+    let halfPulse=Math.pow(Math.max(0,1-((beats+.5)%1)/.48), 2.4);
+    if (this.analyser && this.freqData && this.ctx.state === 'running') {
+      this.analyser.getByteFrequencyData(this.freqData);
+      // Average lowest 5 bins (kick / bass warmth)
+      const low = (this.freqData[0] + this.freqData[1] + this.freqData[2] + this.freqData[3] + this.freqData[4]) / (5 * 255);
+      const mid = (this.freqData[5] + this.freqData[6] + this.freqData[7] + this.freqData[8]) / (4 * 255);
+      this.beatPeak = Math.max(0.18, this.beatPeak * 0.996, low);
+      const norm = Math.min(1, low / this.beatPeak);
+      this.energy += (norm - this.energy) * (norm > this.energy ? 0.42 : 0.14);
+      if (low > 0.02 || mid > 0.02) {
+        beatPulse = Math.max(beatPulse * 0.25, Math.pow(this.energy, 1.4));
+        halfPulse = Math.min(1, mid / this.beatPeak);
+      }
+    }
     return {
       playing: true,
-      beatPulse: Math.pow(beatPulse, 2.2),
-      halfPulse: Math.pow(halfPulse, 2.4),
+      beatPulse,
+      halfPulse,
       barBeat: Math.floor(beats)%4,
       chordIdx: this.bar % 4,
       hype: this.hypeBars > 0 ? Math.min(1, this.hypeBars / 4) : 0,
@@ -118,9 +135,15 @@ export class CalmAudio {
     comp.release.value = 0.16;
     comp.connect(this.ctx.destination);
 
+    this.analyser = this.ctx.createAnalyser();
+    this.analyser.fftSize = 64;
+    this.analyser.smoothingTimeConstant = 0.65;
+    this.freqData = new Uint8Array(new ArrayBuffer(this.analyser.frequencyBinCount));
+    this.analyser.connect(comp);
+
     this.master = this.ctx.createGain();
     this.master.gain.value = 0;
-    this.master.connect(comp);
+    this.master.connect(this.analyser);
 
     // Dry bus
     this.dryBus = this.ctx.createGain();
@@ -406,5 +429,67 @@ export class CalmAudio {
     over.start(now);
     osc.stop(now + 0.36);
     over.stop(now + 0.36);
+  }
+
+  playStep() {
+    if (!this.started || !this.ctx || !this.dryBus || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    const base = 115 + Math.random() * 24;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(62, now + 0.055);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.045, now + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.068);
+    osc.connect(g);
+    g.connect(this.dryBus);
+    osc.start(now);
+    osc.stop(now + 0.075);
+  }
+
+  playWhoosh() {
+    if (!this.started || !this.ctx || !this.dryBus || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.28;
+    const buf = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * dur), this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * Math.sin((i / data.length) * Math.PI);
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = 'bandpass';
+    filt.frequency.setValueAtTime(420, now);
+    filt.frequency.exponentialRampToValueAtTime(1650, now + dur * 0.7);
+    filt.Q.value = 1.6;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.085, now + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    src.connect(filt).connect(g).connect(this.dryBus);
+    src.start(now);
+    src.stop(now + dur + 0.02);
+  }
+
+  playBiomeChime() {
+    if (!this.started || !this.ctx || !this.dryBus || !this.delaySend || this.muted) return;
+    const chord = CHORDS[this.bar % 4];
+    const now = this.ctx.currentTime;
+    [3, 5, 7].forEach((idx, i) => {
+      const t = now + i * 0.14;
+      const osc = this.ctx!.createOscillator();
+      const g = this.ctx!.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(chord.scale[idx] * (i === 2 ? 1.5 : 1), t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.055, t + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.1);
+      osc.connect(g);
+      g.connect(this.dryBus!);
+      g.connect(this.delaySend!);
+      osc.start(t);
+      osc.stop(t + 1.15);
+    });
   }
 }

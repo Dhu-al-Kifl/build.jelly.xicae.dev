@@ -60,6 +60,51 @@ html, body {
   border-left:13px solid;
 }
 .pace:active {transform:scale(.93)}
+.portal {
+  position:fixed;
+  right:calc(max(14px,env(safe-area-inset-right)) + 56px);
+  bottom:max(16px,env(safe-area-inset-bottom));
+  border:1px solid #fffe;
+  background:#fff9;
+  color:#4d3158;
+  width:46px;
+  height:46px;
+  border-radius:50%;
+  box-shadow:0 3px 9px #58234b24,inset 0 -3px 0 #6d377a18;
+  display:grid;
+  place-items:center;
+  touch-action:manipulation;
+  cursor:pointer;
+  text-decoration:none;
+}
+.portal svg {width:22px;height:22px;display:block}
+.portal:active {transform:scale(.93)}
+.smudge {
+  position:fixed;
+  left:50%;
+  top:46%;
+  width:min(54vw,260px);
+  height:min(54vw,260px);
+  margin-left:calc(min(54vw,260px) / -2);
+  margin-top:calc(min(54vw,260px) / -2);
+  border-radius:50%;
+  background:radial-gradient(circle,rgba(255,255,255,.52) 0%,rgba(255,228,244,.3) 42%,rgba(255,255,255,0) 74%);
+  pointer-events:none;
+  opacity:0;
+  transform:scale(.85);
+  transition:opacity .12s ease-out,transform .18s ease-out;
+  z-index:2;
+}
+.smudge::after {
+  content:'';
+  position:absolute;
+  left:34%;
+  top:38%;
+  width:32%;
+  height:20%;
+  border-radius:50%;
+  background:radial-gradient(ellipse,rgba(255,155,198,.42) 0%,rgba(255,155,198,0) 72%);
+}
 html:fullscreen,html:fullscreen body,html:fullscreen #ocean-canvas {
   width:100%;
   height:100%;
