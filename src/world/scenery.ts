@@ -33,13 +33,14 @@ export function createStorybookScenery(scene: THREE.Scene, season: Season): Scen
   water.position.y = POND_LEVEL;
   scene.add(water);
 
-  // 2. Swaying wind-grass / petal tuft field (single GPU-friendly InstancedMesh!)
-  const grassCount = 180;
-  const bladeGeo = new THREE.ConeGeometry(0.06, 0.42, 4);
-  bladeGeo.translate(0, 0.21, 0);
+  // 2. Soft velvety swaying clover/petal tufts (GPU-friendly InstancedMesh!)
+  const grassCount = 150;
+  const bladeGeo = new THREE.SphereGeometry(0.14, 7, 5);
+  bladeGeo.scale(1.25, 0.55, 0.92);
+  bladeGeo.translate(0, 0.05, 0);
   const grassColor =
-    season === 'winter' ? 0xebf4ff : season === 'autumn' ? 0xe6ad70 : season === 'spring' ? 0x8fd4ae : 0x7fd1a3;
-  const grassMat = new THREE.MeshStandardMaterial({ color: grassColor, roughness: 0.7 });
+    season === 'winter' ? 0xd9ecff : season === 'autumn' ? 0xe6ad70 : season === 'spring' ? 0x8fd4ae : 0x7fd1a3;
+  const grassMat = new THREE.MeshStandardMaterial({ color: grassColor, roughness: 0.78 });
   const grass = new THREE.InstancedMesh(bladeGeo, grassMat, grassCount);
   const grassOffsets: { ox: number; oz: number; phase: number; sc: number }[] = [];
   for (let i = 0; i < grassCount; i++) {
@@ -47,7 +48,7 @@ export function createStorybookScenery(scene: THREE.Scene, season: Season): Scen
       ox: (Math.random() - 0.5) * 48,
       oz: (Math.random() - 0.5) * 48,
       phase: Math.random() * Math.PI * 2,
-      sc: 0.75 + Math.random() * 0.85
+      sc: 0.75 + Math.random() * 0.8
     });
   }
   scene.add(grass);
@@ -85,18 +86,28 @@ export function createStorybookScenery(scene: THREE.Scene, season: Season): Scen
         waterMat.emissive.setHex(0x000000);
         waterMat.emissiveIntensity = 0;
         waterMat.opacity = 0.86;
-        grassMat.color.setHex(0xd6ebfa);
+        grassMat.color.setHex(0xafd7f2);
       } else {
         waterMat.color.setHex(darkMix > 0.5 ? 0x524894 : biome === 1 ? 0x99cbd9 : 0x84d9ec);
         waterMat.emissive.setHex(0x000000);
         waterMat.emissiveIntensity = 0;
         waterMat.opacity = 0.74;
         grassMat.color.setHex(
-          curSeason === 'winter' ? 0xdbe8f5 : biome === 1 ? 0xd9a86c : biome === 2 ? 0x62ab87 : 0x7fd1a3
+          biome === 0
+            ? 0xde9eb9
+            : biome === 1
+              ? 0xd9a86c
+              : biome === 2
+                ? 0x62ab87
+                : biome === 3
+                  ? 0x62579e
+                  : curSeason === 'winter'
+                    ? 0xc4dbed
+                    : 0x7fd1a3
         );
       }
 
-      // Wrap grass tufts smoothly onto rolling hills around the player
+      // Wrap clover cushions smoothly onto rolling hills around the player
       const baseCellX = Math.floor(px / 48) * 48;
       const baseCellZ = Math.floor(pz / 48) * 48;
       for (let i = 0; i < grassCount; i++) {
@@ -108,14 +119,14 @@ export function createStorybookScenery(scene: THREE.Scene, season: Season): Scen
         while (wz - pz > 24) wz -= 48;
         while (wz - pz < -24) wz += 48;
         const gy = worldHeight(wx, wz);
-        if (gy < POND_LEVEL + 0.06) {
+        if (gy < POND_LEVEL + 0.08) {
           dummy.scale.setScalar(0);
         } else {
-          dummy.position.set(wx, gy - 0.02, wz);
+          dummy.position.set(wx, gy - 0.01, wz);
           dummy.rotation.set(
-            Math.sin(time * 1.4 + g.phase + wx * 0.2) * 0.22,
+            Math.sin(time * 1.4 + g.phase + wx * 0.2) * 0.14,
             g.phase,
-            Math.cos(time * 1.2 + g.phase + wz * 0.2) * 0.16
+            Math.cos(time * 1.2 + g.phase + wz * 0.2) * 0.12
           );
           dummy.scale.setScalar(g.sc);
         }

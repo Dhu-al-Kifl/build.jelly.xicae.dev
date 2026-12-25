@@ -45,6 +45,7 @@ export interface ChunkInstance {
   beadUsed: boolean[];
   eggUsed: boolean;
   peelUsed: boolean;
+  structureChimed: boolean;
   soccer: SoccerHub;
   worldLX: number;
   worldLZ: number;
@@ -145,6 +146,7 @@ export function createChunkWorld(scene: THREE.Scene, seed = 7): ChunkWorld {
       beadUsed: [false, false, false],
       eggUsed: false,
       peelUsed: false,
+      structureChimed: false,
       soccer,
       worldLX: 0,
       worldLZ: 0,
@@ -162,6 +164,7 @@ export function createChunkWorld(scene: THREE.Scene, seed = 7): ChunkWorld {
     slot.plan = plan;
     slot.eggUsed = false;
     slot.peelUsed = false;
+    slot.structureChimed = false;
 
     const ox = cx * CHUNK_SIZE;
     const oz = cz * CHUNK_SIZE;
@@ -217,11 +220,26 @@ export function createChunkWorld(scene: THREE.Scene, seed = 7): ChunkWorld {
       const tint = pal[p.tintIdx % pal.length];
       if (p.kind === 'tree') {
         const h = p.height;
+        const sc = p.scale;
         addOval(p.x, gy + h * 0.42, p.z, 0.34, h * 0.62, 0.34, pal[2]);
         const crown = p.tintIdx % 2 === 0 ? pal[4] : pal[3];
-        addOval(p.x, gy + h, p.z, 1.45 * p.scale, 1.55 * p.scale, 1.45 * p.scale, crown);
-        addOval(p.x + 1.02 * p.scale, gy + h - 0.28 * p.scale, p.z + 0.42 * p.scale, 0.96 * p.scale, 0.96 * p.scale, 0.96 * p.scale, pal[1]);
-        addShadow(p.x, gy, p.z, 1.85 * p.scale);
+        if (plan.biome === 5) {
+          // Crystal Tundra: tall frosted alpine tiers
+          addOval(p.x, gy + h * 0.85, p.z, 1.35 * sc, 0.9 * sc, 1.35 * sc, pal[3]);
+          addOval(p.x, gy + h * 1.32, p.z, 0.92 * sc, 1.05 * sc, 0.92 * sc, crown);
+        } else if (plan.biome === 4) {
+          // Obsidian Nether: twisted volcanic ash & glowing magma cap
+          addOval(p.x, gy + h * 0.98, p.z, 1.55 * sc, 0.72 * sc, 1.55 * sc, pal[4]);
+          addOval(p.x + 0.55 * sc, gy + h * 1.24, p.z - 0.35 * sc, 0.74 * sc, 0.62 * sc, 0.74 * sc, pal[1]);
+        } else if (plan.biome === 2) {
+          // Moss Sanctuary: wide serene layered temple canopy
+          addOval(p.x, gy + h * 0.95, p.z, 1.85 * sc, 0.88 * sc, 1.75 * sc, crown);
+          addOval(p.x - 0.6 * sc, gy + h * 1.26, p.z + 0.3 * sc, 1.05 * sc, 0.76 * sc, 1.05 * sc, pal[1]);
+        } else {
+          addOval(p.x, gy + h, p.z, 1.45 * sc, 1.55 * sc, 1.45 * sc, crown);
+          addOval(p.x + 1.02 * sc, gy + h - 0.28 * sc, p.z + 0.42 * sc, 0.96 * sc, 0.96 * sc, 0.96 * sc, pal[1]);
+        }
+        addShadow(p.x, gy, p.z, 1.85 * sc);
       } else if (p.kind === 'bush') {
         addOval(p.x, gy + 0.16, p.z, 1.15 * p.scale, 0.72 * p.scale, 1.05 * p.scale, tint);
         addShadow(p.x, gy, p.z, 1.25 * p.scale);
@@ -345,6 +363,33 @@ export function createChunkWorld(scene: THREE.Scene, seed = 7): ChunkWorld {
       for (let k = 0; k < 3; k++) {
         if (c.beads[k].visible) {
           c.beads[k].rotation.y = time * 2.5 + k;
+        }
+      }
+      if (c.plan.landmark === 'structure') {
+        const sg = c.structures[c.plan.structure];
+        if (sg?.visible) {
+          if (c.plan.structure === 'monolith') {
+            const halo = sg.getObjectByName('halo');
+            const slab = sg.getObjectByName('slab');
+            if (halo) halo.rotation.z = time * 0.65 + c.cx;
+            if (slab) slab.position.y = 4.6 + Math.sin(time * 1.4 + c.cz) * 0.32;
+          } else if (c.plan.structure === 'obelisk') {
+            const ember = sg.getObjectByName('ember');
+            if (ember) {
+              ember.rotation.y = time * 1.6;
+              ember.position.y = 10.2 + Math.sin(time * 2.4 + c.cx) * 0.36;
+            }
+          } else if (c.plan.structure === 'brazier') {
+            const flame = sg.getObjectByName('flame');
+            if (flame) {
+              const flicker = 1 + Math.sin(time * 12 + c.cx) * 0.14;
+              flame.scale.set(flicker, 0.9 + Math.cos(time * 15 + c.cz) * 0.18, flicker);
+              flame.rotation.y = time * 2.2;
+            }
+          } else if (c.plan.structure === 'crystal') {
+            const core = sg.getObjectByName('crystalCore');
+            if (core) core.rotation.y = Math.sin(time * 0.8 + c.cx) * 0.18;
+          }
         }
       }
     }

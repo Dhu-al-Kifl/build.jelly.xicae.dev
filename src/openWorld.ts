@@ -33,13 +33,15 @@ import {
   type WorldEventKind
 } from './world/events';
 import { buildHomeTree, loadMemory } from './world/memory';
-import { createStorybookScenery } from './world/scenery';
+import { POND_LEVEL, createStorybookScenery } from './world/scenery';
 import { kickBallTowardGoal, nudgeBall, updateSoccerHub } from './world/soccer';
 import { findBiomeOffset, setBiomeShift, worldBiomeBlend, worldHeight } from './world/terrain';
 
 const canvas = document.querySelector('canvas')!;
 const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: false });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
+renderer.toneMapping = T.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.04;
 
 const camera = new T.PerspectiveCamera(68, 1, 0.08, 136);
 const scene = new T.Scene();
@@ -515,27 +517,43 @@ function endActiveEvent() {
 }
 
 function findClearHeading(baseHeading: number, dist: number, minClearance: number): number {
-  const offsets = [0, 0.32, -0.32, 0.65, -0.65, 1.0, -1.0];
+  const offsets = [0, 0.28, -0.28, 0.56, -0.56, 0.9, -0.9, 1.35, -1.35, Math.PI * 0.6];
   let bestH = baseHeading;
-  let bestScore = -1;
-  for (const off of offsets) {
-    const h = baseHeading + off;
-    const tx = px - Math.sin(h) * dist;
-    const tz = pz - Math.cos(h) * dist;
-    let nearestTree = 999;
+  let bestScore = -999;
+  const distNearestTree = (sx: number, sz: number) => {
+    let minD = 999;
     for (const c of world.chunks) {
       const ox = c.cx * 28;
       const oz = c.cz * 28;
-      if (Math.abs(ox - tx) > 22 || Math.abs(oz - tz) > 22) continue;
+      if (Math.abs(ox - sx) > 22 || Math.abs(oz - sz) > 22) continue;
       for (const p of c.plan.props) {
         if (p.kind !== 'tree') continue;
-        const d = Math.hypot(tx - (ox + p.x), tz - (oz + p.z));
-        if (d < nearestTree) nearestTree = d;
+        const d = Math.hypot(sx - (ox + p.x), sz - (oz + p.z));
+        if (d < minD) minD = d;
       }
     }
-    if (nearestTree >= minClearance) return h;
-    if (nearestTree > bestScore) {
-      bestScore = nearestTree;
+    return minD;
+  };
+  for (const off of offsets) {
+    const h = baseHeading + off;
+    const fx = -Math.sin(h);
+    const fz = -Math.cos(h);
+    const tx = px + fx * dist;
+    const tz = pz + fz * dist;
+    const dryBonus = worldHeight(tx, tz) >= POND_LEVEL + 0.14 ? 0 : -4.5;
+    const midClear = Math.min(
+      distNearestTree(px + fx * dist * 0.42, pz + fz * dist * 0.42),
+      distNearestTree(px + fx * dist * 0.72, pz + fz * dist * 0.72)
+    );
+    const endClear = Math.min(
+      distNearestTree(tx, tz),
+      distNearestTree(tx - fz * 3.2, tz + fx * 3.2) + 1.1,
+      distNearestTree(tx + fz * 3.2, tz - fx * 3.2) + 1.1
+    );
+    const score = Math.min(endClear, midClear + 1.6) + dryBonus;
+    if (score >= minClearance) return h;
+    if (score > bestScore) {
+      bestScore = score;
       bestH = h;
     }
   }
@@ -609,6 +627,11 @@ function doJump(power = 7.4) {
     coyoteTime = 0;
     jumpBuffer = 0;
     audio.playWhoosh();
+    for (const m of mobs) {
+      if (m.isCore && !m.tumble && !m.pancake && !m.floatBubble && Math.hypot(m.x - px, m.z - pz) < 12) {
+        m.boop = Math.max(m.boop, 0.42 + Math.random() * 0.2);
+      }
+    }
   } else {
     jumpBuffer = 0.14;
   }
@@ -1004,6 +1027,8 @@ function frame(now: number) {
     portalChoice.rightRing.scale.setScalar(1 + Math.sin(time * 3.8 + 1.4) * 0.055);
     portalChoice.leftRing.rotation.z = time * 0.55;
     portalChoice.rightRing.rotation.z = -time * 0.55;
+    if (Math.random() < 0.08) fx.spawnBurst(portalChoice.leftPos, 1, 'star');
+    if (Math.random() < 0.08) fx.spawnBurst(portalChoice.rightPos, 1, 'heart');
     if (Math.hypot(px - portalChoice.leftPos.x, pz - portalChoice.leftPos.z) < 2.65) {
       warpToBiome(portalChoice.leftBiome);
     } else if (Math.hypot(px - portalChoice.rightPos.x, pz - portalChoice.rightPos.z) < 2.65) {
@@ -1053,6 +1078,9 @@ function frame(now: number) {
       0.92 + Math.sin(time * 11 + 1) * 0.12
     );
     campfire.ring.scale.setScalar(1 + Math.sin(time * 2.8) * 0.06);
+    if (Math.random() < 0.18) {
+      fx.spawnBurst(new T.Vector3(campfire.x, worldHeight(campfire.x, campfire.z) + 1.35, campfire.z), 1, 'star');
+    }
   }
   if (eventDirector.active === 'bubble_gale' && Math.random() < 0.22) {
     const spread = (Math.random() - 0.5) * 9;
@@ -1068,8 +1096,16 @@ function frame(now: number) {
   const beat = audio.getBeatState();
   ambient.intensity = 1.65 + beat.beatPulse * (feverActive > 0 ? 0.28 : 0.14) + (feverActive > 0 ? 0.18 : 0);
 
-  // Landmarks, star beads, eggs, banana peels, and soccer hub interactions!
+  // Landmarks, star beads, eggs, banana peels, architectural chimes, and soccer hub interactions!
   for (const c of world.chunks) {
+    if (c.plan.landmark === 'structure' && !c.structureChimed && Math.hypot(px - c.worldLX, pz - c.worldLZ) < 4.4) {
+      c.structureChimed = true;
+      const sy = worldHeight(c.worldLX, c.worldLZ);
+      const col = c.plan.structure === 'obelisk' ? 0xff7029 : c.plan.structure === 'crystal' ? 0x8ae8ff : 0xffdf80;
+      fx.spawnRing(new T.Vector3(c.worldLX, sy + 0.18, c.worldLZ), col, true);
+      fx.spawnBurst(new T.Vector3(c.worldLX, sy + 2.4, c.worldLZ), 10, 'star');
+      audio.playBloomChord();
+    }
     // Pudding spring bounce
     if (c.spring.visible && Math.hypot(px - c.worldLX, pz - c.worldLZ) < 1.55 && height < 0.8) {
       doJump(10.6);
@@ -1507,11 +1543,11 @@ function frame(now: number) {
     paws.right.position.set(pawX - reachR * pawX * 0.48, pawY + Math.abs(pRSin) * 0.06 + reachR * 0.22, -0.64 - pRSin * 0.09 - reachR * 0.22);
     paws.left.rotation.set(0.28 + pLSin * 0.35 + reachL * 0.8, 0.24 - reachL * 0.4, -0.18 - pLSin * 0.15);
     paws.right.rotation.set(0.28 + pRSin * 0.35 + reachR * 0.8, -0.24 + reachR * 0.4, 0.18 + pRSin * 0.15);
-    const showSparks = streak >= 3 || feverActive > 0;
+    const showSparks = streak >= 3 || feverActive > 0 || transformCharge > 0;
     sparkL.visible = sparkR.visible = showSparks;
     if (showSparks) {
-      sparkL.rotation.z = time * (feverActive > 0 ? 5.5 : 2.8);
-      sparkR.rotation.z = -time * (feverActive > 0 ? 5.5 : 2.8);
+      sparkL.rotation.z = time * (feverActive > 0 || transformCharge > 0 ? 6.2 : 2.8);
+      sparkR.rotation.z = -time * (feverActive > 0 || transformCharge > 0 ? 6.2 : 2.8);
     }
   }
 
@@ -1527,11 +1563,13 @@ function frame(now: number) {
   portalFlash = Math.max(0, portalFlash - dt * 1.45);
   const glowOp = portalFlash > 0.02
     ? Math.min(0.65, portalFlash * 0.55).toFixed(3)
-    : feverActive > 0
-      ? (0.3 + beat.beatPulse * 0.14).toFixed(3)
-      : activeForm
-        ? '0.16'
-        : '0';
+    : transformCharge > 0
+      ? ((1 - transformCharge / 0.9) * 0.36).toFixed(3)
+      : feverActive > 0
+        ? (0.3 + beat.beatPulse * 0.14).toFixed(3)
+        : activeForm
+          ? '0.16'
+          : '0';
   if (feverGlow.style.opacity !== glowOp) feverGlow.style.opacity = glowOp;
 
   // Keep particle simulation steady

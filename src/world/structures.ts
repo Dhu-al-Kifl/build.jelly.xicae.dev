@@ -42,6 +42,7 @@ export function buildStructure(kind: StructureKind): THREE.Group {
     });
     const ember = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), new THREE.MeshBasicMaterial({ color: 0xffae34 }));
     ember.position.y = 10.2;
+    ember.name = 'ember';
     g.add(ember);
   } else if (kind === 'ruin_arch') {
     // Weathered mossy stone sanctuary colonnade arch
@@ -69,8 +70,10 @@ export function buildStructure(kind: StructureKind): THREE.Group {
     base.position.y = 0.55;
     const slab = new THREE.Mesh(new THREE.BoxGeometry(1.4, 5.8, 0.72), slateMat);
     slab.position.y = 4.6;
+    slab.name = 'slab';
     const halo = new THREE.Mesh(new THREE.TorusGeometry(2.35, 0.12, 8, 36), goldMat);
     halo.position.y = 5.1;
+    halo.name = 'halo';
     g.add(base, slab, halo);
   } else if (kind === 'crystal') {
     // Translucent alpine quartz spire cluster
@@ -92,6 +95,7 @@ export function buildStructure(kind: StructureKind): THREE.Group {
       const shard = new THREE.Mesh(new THREE.ConeGeometry(r, h, 6), iceMat);
       shard.position.set(x, y, z);
       shard.rotation.z = (i - 1.5) * 0.14;
+      if (i === 0) shard.name = 'crystalCore';
       g.add(shard);
     });
   } else {
@@ -104,6 +108,7 @@ export function buildStructure(kind: StructureKind): THREE.Group {
     bowl.position.y = 2.3;
     const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.68, 0), glowMat);
     flame.position.y = 3.15;
+    flame.name = 'flame';
     const roof = new THREE.Mesh(new THREE.ConeGeometry(1.45, 0.9, 6), stoneMat);
     roof.position.y = 4.25;
     g.add(stand, bowl, flame, roof);
