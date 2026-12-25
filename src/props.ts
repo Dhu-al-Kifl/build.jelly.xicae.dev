@@ -218,38 +218,69 @@ export interface PlayerPaws {
 
 export function buildPlayerPaws(): PlayerPaws {
   const group = new THREE.Group();
-  const furMat = vinyl(0xfff1f7, 0.34, 0.5);
-  const padMat = vinyl(0xff8fb9, 0.25, 0.78);
-  const cuffMat = vinyl(0xffbfd8, 0.32, 0.58);
+  const skinMat = vinyl(0x6c3582, 0.24, 0.88);
+  const darkMat = vinyl(0x3a1c4d, 0.28, 0.72);
+  const padMat = vinyl(0xff4f94, 0.22, 0.9);
+  const clawMat = vinyl(0xffe7c2, 0.14, 1.0);
+  const goldMat = vinyl(0xffcc4d, 0.18, 1.0);
   const makePaw = (side: -1 | 1) => {
     const paw = new THREE.Group();
-    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.105, 16, 12), furMat);
-    palm.scale.set(1.05, 0.92, 1.15);
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.105, 16, 12), skinMat);
+    palm.scale.set(1.06, 0.88, 1.18);
     paw.add(palm);
-    // Cute rounded fingers/knuckles
-    for (let i = -1; i <= 1; i++) {
-      const toe = new THREE.Mesh(new THREE.SphereGeometry(0.044, 12, 10), furMat);
-      toe.position.set(i * 0.052, 0.044 - Math.abs(i) * 0.014, -0.088);
-      paw.add(toe);
-      const bean = new THREE.Mesh(new THREE.SphereGeometry(0.023, 8, 8), padMat);
-      bean.position.set(i * 0.046, 0.03 - Math.abs(i) * 0.011, -0.122);
-      paw.add(bean);
-    }
-    // Center toe bean pad
-    const mainPad = new THREE.Mesh(new THREE.SphereGeometry(0.04, 10, 8), padMat);
-    mainPad.scale.set(1.2, 0.85, 0.5);
-    mainPad.position.set(0, -0.016, -0.115);
+    // Cute mischievous clawed fingers (4 stubby curled fingers + tiny rounded claws!)
+    const offsets = [-0.068, -0.023, 0.023, 0.068];
+    offsets.forEach((ox, i) => {
+      const len = i === 1 || i === 2 ? 0.088 : 0.072;
+      const finger = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, len, 6, 10), skinMat);
+      finger.rotation.x = Math.PI * 0.42;
+      finger.rotation.z = -ox * 2.2;
+      finger.position.set(ox, 0.036 - Math.abs(ox) * 0.18, -0.092);
+      paw.add(finger);
+      const claw = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.068, 8), clawMat);
+      claw.rotation.x = -Math.PI * 0.56;
+      claw.rotation.z = -ox * 1.8;
+      claw.position.set(ox * 1.12, 0.026 - Math.abs(ox) * 0.18, -0.158);
+      paw.add(claw);
+    });
+    // Cheeky side thumb claw
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.062, 6, 10), skinMat);
+    thumb.rotation.set(Math.PI * 0.36, side * 0.6, side * 0.55);
+    thumb.position.set(-side * 0.095, 0.008, -0.048);
+    paw.add(thumb);
+    const thumbClaw = new THREE.Mesh(new THREE.ConeGeometry(0.019, 0.056, 8), clawMat);
+    thumbClaw.rotation.set(-Math.PI * 0.48, side * 0.55, side * 0.4);
+    thumbClaw.position.set(-side * 0.132, 0.002, -0.092);
+    paw.add(thumbClaw);
+    // Cute neon-pink palm heart pad
+    const mainPad = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 8), padMat);
+    mainPad.scale.set(1.18, 0.72, 0.45);
+    mainPad.position.set(0, -0.048, -0.088);
     paw.add(mainPad);
-    // Cute pastel wrist band + long rounded arm capsule so no flat end ever shows
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.022, 8, 18), cuffMat);
+    // Dark spiked chibi bracelet with golden studs + little pink heart charm!
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.086, 0.025, 8, 20), darkMat);
     band.rotation.x = Math.PI * 0.14;
-    band.position.set(0, -0.035, 0.085);
+    band.position.set(0, -0.034, 0.088);
     paw.add(band);
-    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.078, 0.34, 8, 14), furMat);
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2 + 0.3;
+      const stud = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.048, 6), goldMat);
+      stud.position.set(Math.cos(a) * 0.104, -0.034 + Math.sin(a) * 0.104 * 0.92, 0.088);
+      stud.rotation.z = a - Math.PI * 0.5;
+      paw.add(stud);
+    }
+    // Rounded dark-plum demon arm capsule long enough to stay anchored off-screen during peak swats
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.078, 0.62, 8, 14), skinMat);
     arm.rotation.x = Math.PI * 0.44;
-    arm.position.set(0, -0.08, 0.24);
+    arm.position.set(0, -0.105, 0.37);
     paw.add(arm);
-    paw.scale.setScalar(0.68);
+    // Tiny cute bat-wing wrist fin on outer edge!
+    const fin = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.12, 4), darkMat);
+    fin.scale.set(0.35, 1.0, 1.1);
+    fin.rotation.set(-0.35, 0, -side * 0.95);
+    fin.position.set(side * 0.095, 0.012, 0.16);
+    paw.add(fin);
+    paw.scale.setScalar(0.72);
     paw.position.set(side * 0.34, -0.36, -0.64);
     paw.rotation.set(0.28, -side * 0.24, side * 0.18);
     return paw;
@@ -327,4 +358,45 @@ export function buildBubblePrison(): THREE.Mesh {
   m.visible = false;
   return m;
 }
+
+export function buildStarBead(colorHex = 0xffe066): THREE.Mesh {
+  const m = new THREE.Mesh(STAR_GEO, vinyl(colorHex, 0.12, 1.0));
+  m.scale.setScalar(1.25);
+  return m;
+}
+
+export function buildSlipPeel(): THREE.Group {
+  const g = new THREE.Group();
+  const peelMat = vinyl(0xffe14a, 0.2, 0.92);
+  const tipMat = vinyl(0x7c4e24, 0.55, 0.2);
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + 0.3;
+    const petal = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.44, 6, 10), peelMat);
+    petal.rotation.z = 1.15;
+    petal.rotation.y = a;
+    petal.position.set(Math.cos(a) * 0.22, 0.14, -Math.sin(a) * 0.22);
+    g.add(petal);
+  }
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.085, 0.26, 8), tipMat);
+  stem.position.y = 0.36;
+  g.add(stem);
+  return g;
+}
+
+export function buildPawSparkles(): THREE.Group {
+  const g = new THREE.Group();
+  const colors = [0xffe066, 0xff8ec2, 0x8ef5dc];
+  for (let i = 0; i < 3; i++) {
+    const sp = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.022, 0),
+      new THREE.MeshBasicMaterial({ color: colors[i], transparent: true, opacity: 0.9 })
+    );
+    const a = (i / 3) * Math.PI * 2;
+    sp.position.set(Math.cos(a) * 0.14, 0.08 + i * 0.02, Math.sin(a) * 0.06 - 0.04);
+    g.add(sp);
+  }
+  g.visible = false;
+  return g;
+}
+
 

@@ -15,9 +15,12 @@ import {
   buildFrostingArch,
   buildJellySpring,
   buildKeepsakeMesh,
+  buildPawSparkles,
   buildPlayerPaws,
   buildSkyProps,
+  buildSlipPeel,
   buildSnackCluster,
+  buildStarBead,
   type Keepsake
 } from './props';
 import {passLead,transition,trail,length,laneWidth,gesture,contact} from './trail';
@@ -29,6 +32,8 @@ const camera=new T.PerspectiveCamera(74,1,.06,96);
 const scene=new T.Scene(),fx=new FxManager3D(scene),audio=new CalmAudio();
 scene.add(camera);
 const paws=buildPlayerPaws();
+const sparkL=buildPawSparkles(),sparkR=buildPawSparkles();
+paws.left.add(sparkL);paws.right.add(sparkR);
 camera.add(paws.group);
 const skyProps=buildSkyProps(scene);
 let darkMix=0,baseFov=65,cloudHex=0xffffff;
@@ -117,10 +122,19 @@ function section(){
   const egg=buildEggPickup();
   egg.visible=false;
   group.add(egg);
-  let id=-Infinity,used=false,eggUsed=false,eggLane=1,base=0;
+  const slipPeel=buildSlipPeel();
+  slipPeel.visible=false;
+  group.add(slipPeel);
+  const beads=[0,1,2].map(k=>buildStarBead([0xffe066,0xff94c8,0x7cf5d6][k]));
+  beads.forEach(b=>{b.visible=false;group.add(b)});
+  const beadUsed=[false,false,false];
+  const beadLane=[0,0,0];
+  const beadZ=[-2.2,-4.4,-6.6];
+  const beadBaseY=[.85,.85,.85];
+  let id=-Infinity,used=false,eggUsed=false,slipUsed=false,eggLane=1,slipLane=-1,base=0;
   let data=route.piece(0);
   function build(n:number){
-    id=n;used=false;eggUsed=false;
+    id=n;used=false;eggUsed=false;slipUsed=false;
     data=route.piece(n);
     const {roll,biome,kind,lane}=data;
     const pal=palettes[biome], start=n*length;
@@ -201,6 +215,20 @@ function section(){
     eggLane=lane===0?(n%2?1:-1):-lane;
     egg.visible=n>0 && n%4===3;
     egg.position.set(route.x(start+7)-base+eggLane*laneWidth,route.y(start+7)+.78,-7);
+    slipLane=lane===0?(n%2?-1:1):0;
+    slipPeel.visible=n>1 && n%5===2;
+    slipPeel.position.set(route.x(start+4.5)-base+slipLane*laneWidth,route.y(start+4.5)+.04,-4.5);
+    // 3-bead leading-line star arcs (spread across all 3 lanes during Fever!)
+    for(let k=0;k<3;k++){
+      beadUsed[k]=false;
+      const feverShower=feverActive>0;
+      beadLane[k]=feverShower?(k-1):lane;
+      beadZ[k]=feverShower?-4.5-k*1.2:-(2.1+k*1.65);
+      beadBaseY[k]=kind==='spring'?1.15+Math.sin((k/2)*Math.PI)*.95:.92;
+      const zOff=-beadZ[k];
+      beads[k].visible=n>0;
+      beads[k].position.set(route.x(start+zOff)-base+beadLane[k]*laneWidth,route.y(start+zOff)+beadBaseY[k],beadZ[k]);
+    }
   }
   return (n:number,s:number)=>{
     if(id!==n)build(n);
@@ -215,6 +243,49 @@ function section(){
       egg.rotation.z=.12*Math.sin(time*3);
       egg.position.y=route.y(n*length+7)+.78+.12*Math.sin(time*3.4);
     }
+    if(slipPeel.visible){
+      slipPeel.rotation.y=Math.sin(time*2.2+n)*.16;
+      const sAhead=n*length+4.5-s;
+      if(!pace.stopped && !slipUsed && sAhead<.95 && sAhead>-.35 && Math.abs(offset-slipLane*laneWidth)<.82){
+        slipUsed=true;slipPeel.visible=false;
+        slide=.92;slipBoost=1.9;
+        fx.spawnRing(new T.Vector3(offset,.08,-1.2),0xffe14a,true);
+        audio.playWhoosh();audio.playBloop(1.3);
+        addJuice(.15,new T.Vector3(offset,.9,-1.8),'star',.09,0);
+      }
+      // Pets stepping on the banana peel spin out!
+      if(!slipUsed){
+        for(const f of friends){
+          if(f.tumble===0 && f.floatBubble===0 && Math.abs(f.side-slipLane*laneWidth)<.82 && Math.abs(s+f.distance-(n*length+4.5))<.95){
+            slipUsed=true;slipPeel.visible=false;
+            knockPet(f,Math.random()<.5?-1:1);
+            break;
+          }
+        }
+      }
+    }
+    // Star bead arcs with magnetic zip pull!
+    for(let k=0;k<3;k++){
+      if(beadUsed[k] || !beads[k].visible)continue;
+      const b=beads[k];
+      b.rotation.y=time*2.6+k;
+      const zOff=-beadZ[k];
+      const bAhead=n*length+zOff-s;
+      const laneDist=Math.abs(offset-beadLane[k]*laneWidth);
+      const magnetRange=feverActive>0?laneWidth*1.45:.98;
+      if(!pace.stopped && bAhead<2.9 && bAhead>-.3 && laneDist<magnetRange){
+        const tx=route.x(s)-base+offset;
+        const ty=route.y(s)+camera.position.y-.35;
+        b.position.x+=(tx-b.position.x)*(1-Math.exp(-14*lastDt));
+        b.position.y+=(ty-b.position.y)*(1-Math.exp(-14*lastDt));
+      }else{
+        b.position.y=route.y(n*length+zOff)+beadBaseY[k]+.12*Math.sin(time*4.5+k);
+      }
+      if(!pace.stopped && bAhead<1.15 && bAhead>-.35 && laneDist<magnetRange){
+        beadUsed[k]=true;b.visible=false;
+        addJuice(.075,new T.Vector3(offset,.95,-1.9),'star',0,0);
+      }
+    }
     const ahead=n*length+7-s;
     if(!pace.stopped && !eggUsed && egg.visible && ahead<1.12 && ahead>-.3 && Math.abs(offset-eggLane*laneWidth)<.85){
       eggUsed=true;egg.visible=false;
@@ -224,17 +295,20 @@ function section(){
       memories.unlockHat(leader.species,nextHat);
       attachHat(leader,nextHat);
       leader.boop=.9;joy=2;
-      fx.spawnBurst(new T.Vector3(offset,.9,-2.2),8,'star');
       fx.spawnBurst(leader.rig.root.position,10,'heart');
       audio.playBloomChord();
+      addJuice(n%8===7?1:.38,new T.Vector3(offset,.9,-2.2),'mix',.14,.035);
     }
     if(!pace.stopped && !used && ahead<1.12 && ahead>-.3 && Math.abs(offset-data.lane*laneWidth)<.82){
       used=true;item.visible=false;
       const result=contact(data.kind,height,slide>0);
-      if(result==='bounce'){jump(7.6);audio.playBoing();audio.playWhoosh()}
-      else if(result==='squish'){slide=.56;audio.playBloop();audio.react('flustered')}
-      else{
-        fx.spawnBurst(new T.Vector3(offset,1,-2.5),7,result==='collect'?'heart':'star');
+      if(result==='bounce'){
+        jump(7.6);audio.playBoing();audio.playWhoosh();
+        addJuice(.12,new T.Vector3(offset,.4,-1.4),'star',.08,0);
+      }else if(result==='squish'){
+        slide=.56;audio.playBloop();audio.react('flustered');
+      }else{
+        addJuice(.14,new T.Vector3(offset,1,-2.5),result==='collect'?'heart':'star',.04,0);
         audio.playPop();joy=1.6;
         if(result==='clear')audio.react('relief');
       }
@@ -290,6 +364,7 @@ function lerpAngle(a:number,b:number,t:number){
 }
 let crouch=0,time=0,s=0,offset=0,lane=0,height=0,vy=0,slide=0,joy=0,region=-1,smudgeTime=0;
 let stridePhase=0,prevStrideSin=0,pawL=0,pawR=0,laneRoll=0,throwCount=0,isPieThrow=false,shenaniganCooldown=4.5,paradeToppled=false;
+let streak=0,streakDecay=0,fever=0,feverActive=0,hitstop=0,shake=0,slipBoost=0,jumpBuffer=0,coyoteTime=0,lastDt=.016;
 function swatPaw(screenX:number){
   if(screenX<innerWidth*.5)pawL=1;else pawR=1;
 }
@@ -303,7 +378,42 @@ portal.oncontextmenu=e=>e.preventDefault();
 const smudge=document.createElement('div');
 smudge.className='smudge';
 smudge.setAttribute('aria-hidden','true');
-document.body.append(portal,smudge);
+const feverGlow=document.createElement('div');
+feverGlow.className='fever-glow';
+feverGlow.setAttribute('aria-hidden','true');
+const feverRing=document.createElementNS('http://www.w3.org/2000/svg','svg');
+feverRing.setAttribute('class','fever-ring');
+feverRing.setAttribute('viewBox','0 0 56 56');
+feverRing.setAttribute('aria-hidden','true');
+feverRing.innerHTML='<circle class="track" cx="28" cy="28" r="24"/><circle class="fill" cx="28" cy="28" r="24"/>';
+const feverFill=feverRing.querySelector('.fill') as SVGCircleElement;
+document.body.append(portal,smudge,feverGlow,feverRing);
+function addJuice(amount:number,pos:T.Vector3,kind:'heart'|'star'|'mix'='star',shakeAmt=0,freeze=0){
+  streak++;
+  streakDecay=5.6;
+  const mult=feverActive>0?2:1;
+  fx.spawnBurst(pos,Math.min(14,(kind==='mix'?9:6)*mult),kind);
+  audio.playCombo(Math.min(7,streak-1));
+  if(shakeAmt>0 && !reduced.matches)shake=Math.max(shake,shakeAmt);
+  if(freeze>0 && !reduced.matches)hitstop=Math.max(hitstop,Math.min(.045,freeze));
+  if(streak%5===0){
+    fx.spawnRing(pos,0xffe066,true);
+    audio.playGiggle();
+  }
+  if(feverActive>0)return;
+  fever=Math.min(1,fever+amount);
+  if(fever>=1){
+    feverActive=7.5;
+    fever=1;
+    joy=7.5;
+    shake=reduced.matches?0:.22;
+    hitstop=reduced.matches?0:.045;
+    fx.spawnBurst(new T.Vector3(offset,1.2,-2.8),18,'mix');
+    fx.spawnRing(new T.Vector3(offset,.12,-2.4),0xffd93d,true);
+    audio.playBloomChord();
+    audio.react('dance');
+  }
+}
 const ball=new T.Mesh(sphere,new T.MeshStandardMaterial({color:0xffae24,roughness:.24}));
 ball.scale.setScalar(.31);
 const stripe=new T.Mesh(new T.TorusGeometry(.96,.11,8,24),new T.MeshBasicMaterial({color:0xfff9df}));
@@ -332,6 +442,7 @@ function returnBall(){
   turn.copy(ball.position);
   fx.spawnRing(turn,0xfffbea,false);
   audio.playBoing();
+  addJuice(.18,turn,'star',.07,.025);
   gameTime=Math.max(gameTime,3.2);
 }
 function playCatch(dt:number){
@@ -405,7 +516,7 @@ function knockPet(f:typeof friends[number],dir:number){
   f.dizzy=2.2;
   f.lookBack=0;
   f.pancake=0;
-  fx.spawnBurst(f.rig.root.position,6,'star');
+  addJuice(.14,f.rig.root.position,'star',.07,.028);
   audio.playBoing();
 }
 let chaseClock=0,mirror=1,boost=0,speed=4.65;
@@ -521,13 +632,13 @@ function activities(dt:number){
         receiver.pieSplat.visible=true;
         receiver.lookBack=2.8;
         receiver.boop=.6;
-        fx.spawnBurst(face,10,'mix');
+        addJuice(.22,face,'mix',.14,.04);
         audio.playBloop(.6);
         audio.react('flustered');
       }else{
         receiver.chew=.85;
         joy=.85;
-        fx.spawnBurst(face,6,'heart');
+        addJuice(.12,face,'heart',0,0);
         audio.playChomp();
       }
     }
@@ -535,7 +646,8 @@ function activities(dt:number){
 }
 
 function jump(speed:number){
-  if(height<=.01){vy=speed;slide=0}
+  if(height<=.01 || coyoteTime>0){vy=speed;slide=0;coyoteTime=0;jumpBuffer=0}
+  else jumpBuffer=.14;
 }
 const ray=new T.Raycaster();
 function tap(x:number,y:number){
@@ -547,6 +659,7 @@ function tap(x:number,y:number){
     .sort((a,b)=>a.d-b.d)[0];
   if(bubble && bubble.d<Math.min(hit.d,ballHit)){
     fx.popBubble(bubble.i);audio.playPop();joy=.62;
+    addJuice(.09,fx.bubbles[bubble.i]?.mesh.position??new T.Vector3(offset,1.2,-2.2),'star',0,0);
   }else if(ballHit<hit.d){
     returnBall();
   }else if(hit.d<24){
@@ -556,7 +669,7 @@ function tap(x:number,y:number){
       f.floatBubble=0;
       f.bubblePrison.visible=false;
       f.boop=.9;
-      fx.spawnBurst(f.rig.root.position,10,'mix');
+      addJuice(.22,f.rig.root.position,'mix',.1,.03);
       audio.playPop();
       audio.playGiggle();
       return;
@@ -571,7 +684,7 @@ function tap(x:number,y:number){
       // Tap a dizzy pet to float it inside a giant soap bubble!
       f.floatBubble=3.2;
       f.bubblePrison.visible=true;
-      fx.spawnBurst(f.rig.root.position,6,'star');
+      addJuice(.16,f.rig.root.position,'star',.05,0);
       audio.playBloop(1.25);
     }else if(f.tapCount>=3){
       // 3rd tap: PANCAKE SQUISH!
@@ -581,7 +694,7 @@ function tap(x:number,y:number){
       f.tease=0;
       f.lookBack=1.85;
       fx.spawnRing(new T.Vector3(f.rig.root.position.x,.07,f.rig.root.position.z),0xffd8eb,true);
-      fx.spawnBurst(f.rig.root.position,10,'star');
+      addJuice(.28,f.rig.root.position,'mix',.16,.042);
       audio.playBloop(.55);
       audio.playGiggle();
       audio.react('flustered');
@@ -591,7 +704,7 @@ function tap(x:number,y:number){
       f.tease=2.4;
       f.boop=1.1;
       audio.react('grumpy');
-      fx.spawnBurst(f.rig.root.position,6,'heart');
+      addJuice(.16,f.rig.root.position,'heart',.06,0);
       audio.playGiggle();
     }else{
       // 1st tap: if facing forward, bum-boink into a domino tumble roll!
@@ -604,7 +717,7 @@ function tap(x:number,y:number){
         f.boop=1.1;
         f.lookBack=2.2;
         audio.react('dance');
-        fx.spawnBurst(f.rig.root.position,6,'heart');
+        addJuice(.12,f.rig.root.position,'heart',.04,0);
         audio.playGiggle();
       }
     }
@@ -655,18 +768,40 @@ window.addEventListener('keydown',e=>{
 // A tagged leader swaps places with a friend, who comes up beside them.
 let last=performance.now(),elapsed=0;
 function frame(now:number){
-  const dt=Math.min(.08,(now-last)/1000);
-  last=now;time+=dt;
+  const rawDt=Math.min(.08,(now-last)/1000);
+  last=now;
+  if(hitstop>0){
+    hitstop=Math.max(0,hitstop-rawDt);
+    renderer.render(scene,camera);
+    requestAnimationFrame(frame);
+    return;
+  }
+  const dt=rawDt;
+  lastDt=dt;time+=dt;
+  if(feverActive>0){
+    feverActive=Math.max(0,feverActive-dt);
+    fever=feverActive/7.5;
+    if(!feverActive){streakDecay=4;fever=0}
+  }else if(streakDecay>0){
+    streakDecay=Math.max(0,streakDecay-dt);
+    if(!streakDecay){streak=0;fever=Math.max(0,fever-.08*dt)}
+  }else{
+    fever=Math.max(0,fever-.06*dt);
+  }
+  slipBoost=Math.max(0,slipBoost-dt);
   rest+=((pace.stopped?1:0)-rest)*(1-Math.exp(-3*dt));
   const chasing=game===0&&!reduced.matches;
   if(chasing)chaseClock+=dt;
   const cue=chase(chaseClock);
-  const burst=chasing?boost*cue.dash-.63*cue.wind-.82*cue.skid:0;
+  const burst=(chasing?boost*cue.dash-.63*cue.wind-.82*cue.skid:0)+(feverActive>0?1.15:0)+(slipBoost>0?1.85:0);
   speed=paceStep(speed,dt,s,burst,pace.stopped,reduced.matches);
   s+=speed*dt;
   offset+=(lane*laneWidth-offset)*(1-Math.exp(-12*dt));
   slide=Math.max(0,slide-dt);joy=Math.max(0,joy-dt);
   const prevHeight=height;
+  jumpBuffer=Math.max(0,jumpBuffer-dt);
+  if(height<=.01)coyoteTime=.12;
+  else coyoteTime=Math.max(0,coyoteTime-dt);
   vy-=17*dt;height=Math.max(0,height+vy*dt);
   if(!height){
     vy=0;
@@ -674,6 +809,7 @@ function frame(now:number){
       fx.spawnRing(new T.Vector3(offset,.05,-1.2),0xffffff,true);
       audio.playStep();
     }
+    if(jumpBuffer>0){vy=6.9;slide=0;jumpBuffer=0;coyoteTime=0;audio.playWhoosh()}
   }
   const strideSin=Math.sin(stridePhase);
   const runMix=(reduced.matches?0:1)*(1-rest)*(height===0&&slide===0?1:0);
@@ -698,7 +834,7 @@ function frame(now:number){
   skyProps.update(time,darkMix,cloudHex);
   for(let n=index-1;n<index+8;n++)sections[(n+9)%9](n,s);
   const beat=audio.getBeatState();
-  ambient.intensity=1.7+beat.beatPulse*.14;
+  ambient.intensity=1.7+beat.beatPulse*(feverActive>0?.28:.14)+(feverActive>0?.2:0);
   friends.forEach((f,i)=>{
     const {rig,lead,shade}=f;
     f.boop=Math.max(0,f.boop-dt);
@@ -882,19 +1018,22 @@ function frame(now:number){
   crouch+=((slide>0?.93:0)-crouch)*(1-Math.exp(-17*dt));
   const bobY=Math.abs(Math.sin(stridePhase))*.088*runMix;
   const swayX=strideSin*.058*runMix;
-  camera.position.set(offset+swayX,1.83+height-crouch+bobY,0);
+  shake=Math.max(0,shake-dt*1.1);
+  const shX=shake>0?Math.sin(time*48)*shake*.14:0;
+  const shY=shake>0?Math.cos(time*53)*shake*.14:0;
+  camera.position.set(offset+swayX+shX,1.83+height-crouch+bobY+shY,0);
   camera.lookAt(route.x(s+8)-route.x(s)+offset*.62+swayX*.4,route.y(s+8)-route.y(s)+.39+height*.72+bobY*.3,-8);
   if(!reduced.matches){
     const targetRoll=T.MathUtils.clamp((offset-lane*laneWidth)*.055+strideSin*.016*runMix,-.09,.09);
     laneRoll+=(targetRoll-laneRoll)*(1-Math.exp(-10*dt));
     camera.rotateZ(laneRoll);
-    const targetFov=baseFov+Math.max(0,(speed-4.8)*1.5)+(height>.2?height*1.6:0);
+    const targetFov=baseFov+Math.max(0,(speed-4.8)*1.5)+(height>.2?height*1.6:0)+(feverActive>0?3.2:0);
     if(Math.abs(targetFov-camera.fov)>.04){
       camera.fov+=(targetFov-camera.fov)*(1-Math.exp(-6*dt));
       camera.updateProjectionMatrix();
     }
   }
-  // Animate cute first-person jelly paws synced with running stride + taps/jumps/slides!
+  // Animate cute demon hands synced with running stride + taps/jumps/slides!
   pawL=Math.max(0,pawL-dt*3.8);
   pawR=Math.max(0,pawR-dt*3.8);
   const jumpLift=Math.min(.14,height*.08);
@@ -911,6 +1050,19 @@ function frame(now:number){
   paws.left.rotation.set(.28+pLSin*.35+reachL*.8,.24-reachL*.4,-.18-pLSin*.15);
   paws.right.rotation.set(.28+pRSin*.35+reachR*.8,-.24+reachR*.4,.18+pRSin*.15);
   paws.group.visible=!reduced.matches || pawL>0 || pawR>0;
+  const showSparks=streak>=3 || feverActive>0;
+  sparkL.visible=sparkR.visible=showSparks;
+  if(showSparks){
+    sparkL.rotation.z=time*(feverActive>0?5.5:2.8);
+    sparkR.rotation.z=-time*(feverActive>0?5.5:2.8);
+  }
+  // Update diegetic rainbow fever ring around pace button + soft edge vignette
+  const circ=150.8;
+  feverFill.style.strokeDashoffset=(circ*(1-fever)).toFixed(2);
+  feverFill.style.stroke=feverActive>0?'#ffd93d':fever>.66?'#69e8c5':fever>.33?'#ffbd66':'#ff8ec2';
+  feverRing.classList.toggle('hot',feverActive>0);
+  const glowOp=feverActive>0?(.28+beat.beatPulse*.14).toFixed(3):'0';
+  if(feverGlow.style.opacity!==glowOp)feverGlow.style.opacity=glowOp;
   activities(dt);
   // Keep the existing particle simulation at its intended pace on 60/90/120Hz phones.
   elapsed+=dt;
