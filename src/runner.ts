@@ -8,10 +8,14 @@ import {THEMES_3D as themes} from './themes';
 import {FxManager3D} from './fx';
 import {
   KEEPSAKES,
+  buildBubblePrison,
+  buildCreamPie,
+  buildCreamSplat,
   buildEggPickup,
   buildFrostingArch,
   buildJellySpring,
   buildKeepsakeMesh,
+  buildPlayerPaws,
   buildSkyProps,
   buildSnackCluster,
   type Keepsake
@@ -23,6 +27,9 @@ const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false});
 renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));
 const camera=new T.PerspectiveCamera(74,1,.06,96);
 const scene=new T.Scene(),fx=new FxManager3D(scene),audio=new CalmAudio();
+scene.add(camera);
+const paws=buildPlayerPaws();
+camera.add(paws.group);
 const skyProps=buildSkyProps(scene);
 let darkMix=0,baseFov=65,cloudHex=0xffffff;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
@@ -262,12 +269,30 @@ const friends=cast.map((species,i)=>{
   flower.position.set(.68,.85,.68);
   flower.visible=memories.flowers.has(species);
   const hatSlot=new T.Group();
-  rig.root.add(flower,hatSlot);
+  const pieSplat=buildCreamSplat();
+  const bubblePrison=buildBubblePrison();
+  rig.root.add(flower,hatSlot,pieSplat,bubblePrison);
   const savedHat=memories.hats.get(species);
   if(savedHat)attachHat({hatSlot},savedHat as Keepsake);
-  return {rig,shade,species,flower,hatSlot,lead:4.9+i*3.2,distance:4.9+i*3.2,side:0,boop:0,chew:0,tease:0,lastTap:-10};
+  return {
+    rig,shade,species,flower,hatSlot,pieSplat,bubblePrison,
+    lead:4.9+i*3.2,distance:4.9+i*3.2,side:0,
+    boop:0,chew:0,tease:0,lastTap:-10,
+    tapCount:0,pancake:0,tumble:0,tumbleDir:1,dizzy:0,pied:0,
+    shove:0,shoveDir:1,zoomie:0,floatBubble:0,
+    lookBack:0,lookBackTimer:2.8+i*2.2+Math.random()*2.6,
+    heading:Math.PI,pieWobble:0,towerFall:0
+  };
 });
+function lerpAngle(a:number,b:number,t:number){
+  const d=((b-a+Math.PI*3)%(Math.PI*2))-Math.PI;
+  return a+d*t;
+}
 let crouch=0,time=0,s=0,offset=0,lane=0,height=0,vy=0,slide=0,joy=0,region=-1,smudgeTime=0;
+let stridePhase=0,prevStrideSin=0,pawL=0,pawR=0,laneRoll=0,throwCount=0,isPieThrow=false,shenaniganCooldown=4.5,paradeToppled=false;
+function swatPaw(screenX:number){
+  if(screenX<innerWidth*.5)pawL=1;else pawR=1;
+}
 const pace=paceControl(()=>audio.unlock());
 const portal=document.createElement('a');
 portal.className='portal';
@@ -284,8 +309,9 @@ ball.scale.setScalar(.31);
 const stripe=new T.Mesh(new T.TorusGeometry(.96,.11,8,24),new T.MeshBasicMaterial({color:0xfff9df}));
 ball.add(stripe);
 const snack=createTreat3D('star_cookie');
-scene.add(ball,snack);
-ball.visible=snack.visible=false;
+const pieProjectile=buildCreamPie();
+scene.add(ball,snack,pieProjectile);
+ball.visible=snack.visible=pieProjectile.visible=false;
 let feed=0,gameTime=10,game=2,bubbleTime=0,rest=0;
 let receiver=friends[0];
 const throwStart=new T.Vector3();
@@ -366,8 +392,21 @@ const face=new T.Vector3();
 function throwSnack(){
   receiver=friends.reduce((a,b)=>a.distance<b.distance?a:b);
   throwStart.set(offset,camera.position.y-.28,-.7);
+  throwCount++;
+  isPieThrow=throwCount%3===0;
   feed=.66;
-  snack.visible=true;
+  snack.visible=!isPieThrow;
+  pieProjectile.visible=isPieThrow;
+}
+function knockPet(f:typeof friends[number],dir:number){
+  if(f.tumble>0 || f.floatBubble>0)return;
+  f.tumble=1.2;
+  f.tumbleDir=dir;
+  f.dizzy=2.2;
+  f.lookBack=0;
+  f.pancake=0;
+  fx.spawnBurst(f.rig.root.position,6,'star');
+  audio.playBoing();
 }
 let chaseClock=0,mirror=1,boost=0,speed=4.65;
 let firstChase=true;
@@ -387,6 +426,7 @@ function activities(dt:number){
       partner=friends.reduce((a,b)=>a.distance<b.distance?a:b);
       volley.reset();targetReady=false;
     }
+    if(game===3)paradeToppled=false;
     bubbleTime=0;
     audio.react((['dash','sneaky','chase','dance'] as const)[game]);
   }
@@ -394,9 +434,62 @@ function activities(dt:number){
   if(game===0 && gameTime<.35 && gameTime+dt>=.35){
     const buddy=passLead(friends,Math.random());
     if(buddy){
-
       buddy.boop=.94;
       fx.spawnBurst(buddy.rig.root.position,5,'heart');
+    }
+  }
+  // Comical 3-pet parade tower topple near the end of parade!
+  if(game===3 && !paradeToppled && gameTime<1.8 && !reduced.matches){
+    paradeToppled=true;
+    friends[1].tumble=1.25;friends[1].tumbleDir=-1;friends[1].dizzy=2.2;
+    friends[2].tumble=1.35;friends[2].tumbleDir=1;friends[2].dizzy=2.4;
+    fx.spawnBurst(friends[0].rig.root.position,12,'mix');
+    audio.playBoing();
+    audio.playGiggle();
+  }
+  // Autonomous goofy pet shenanigans while running!
+  if(!reduced.matches){
+    shenaniganCooldown-=dt;
+    if(shenaniganCooldown<=0){
+      shenaniganCooldown=4.2+Math.random()*3.4;
+      const pool=friends.filter(f=>f!==partner && !f.tease && !f.tumble && !f.pancake && !f.floatBubble && !f.zoomie && !f.pied);
+      if(pool.length){
+        const pick=pool[Math.floor(Math.random()*pool.length)];
+        const roll=Math.random();
+        if(roll<.34){
+          // Clumsy trip & somersault!
+          pick.tumble=1.15;pick.tumbleDir=Math.random()<.5?-1:1;pick.dizzy=2.0;
+          fx.spawnRing(new T.Vector3(pick.rig.root.position.x,.08,pick.rig.root.position.z),0xfff0ba,true);
+          audio.playBloop(.85);
+        }else if(roll<.68){
+          // Turbo zoomies rocket ahead!
+          pick.zoomie=2.5;
+          pick.lookBack=0;
+          audio.playWhoosh();
+        }else{
+          // Gets scooped up in a giant floating soap bubble!
+          pick.floatBubble=3.2;
+          pick.bubblePrison.visible=true;
+          audio.playBloop(1.2);
+        }
+      }
+    }
+    // Side-by-side hip-check shove battles!
+    for(let a=0;a<friends.length;a++){
+      const fa=friends[a];
+      if(fa.shove>0 || fa.tumble>0 || fa.floatBubble>0 || fa.pancake>0)continue;
+      for(let b=a+1;b<friends.length;b++){
+        const fb=friends[b];
+        if(fb.shove>0 || fb.tumble>0 || fb.floatBubble>0 || fb.pancake>0)continue;
+        if(Math.abs(fa.distance-fb.distance)<1.05 && Math.abs(fa.side-fb.side)<1.05){
+          const dir=fa.side<=fb.side?-1:1;
+          fa.shove=.68;fa.shoveDir=dir;
+          fb.shove=.68;fb.shoveDir=-dir;
+          fx.spawnBurst(fa.rig.root.position.clone().lerp(fb.rig.root.position,.5),4,'star');
+          audio.playBoing();
+          break;
+        }
+      }
     }
   }
   if(game===1){
@@ -414,15 +507,29 @@ function activities(dt:number){
     const progress=1-feed/.66;
     face.copy(receiver.rig.root.position);
     face.z+=.35;
-    snack.position.lerpVectors(throwStart,face,progress);
-    snack.position.y+=.67*Math.sin(progress*Math.PI);
-    snack.rotation.y=time*5;
+    const proj=isPieThrow?pieProjectile:snack;
+    proj.position.lerpVectors(throwStart,face,progress);
+    proj.position.y+=.78*Math.sin(progress*Math.PI);
+    proj.rotation.y=time*(isPieThrow?11:5);
+    proj.rotation.x=isPieThrow?time*8:0;
     if(!feed){
-      snack.visible=false;
-      receiver.chew=.85;
-      joy=.85;
-      fx.spawnBurst(face,6,'heart');
-      audio.playChomp();
+      snack.visible=pieProjectile.visible=false;
+      if(isPieThrow){
+        // SPLAT right in their face!
+        receiver.pied=2.8;
+        receiver.dizzy=2.8;
+        receiver.pieSplat.visible=true;
+        receiver.lookBack=2.8;
+        receiver.boop=.6;
+        fx.spawnBurst(face,10,'mix');
+        audio.playBloop(.6);
+        audio.react('flustered');
+      }else{
+        receiver.chew=.85;
+        joy=.85;
+        fx.spawnBurst(face,6,'heart');
+        audio.playChomp();
+      }
     }
   }
 }
@@ -432,6 +539,7 @@ function jump(speed:number){
 }
 const ray=new T.Raycaster();
 function tap(x:number,y:number){
+  swatPaw(x);
   ray.setFromCamera(new T.Vector2(x/innerWidth*2-1,1-y/innerHeight*2),camera);
   const hit=friends.map(f=>({f,d:ray.intersectObject(f.rig.root,true)[0]?.distance??Infinity})).sort((a,b)=>a.d-b.d)[0];
   const ballHit=ball.visible?ray.intersectObject(ball,true)[0]?.distance??Infinity:Infinity;
@@ -443,24 +551,67 @@ function tap(x:number,y:number){
     returnBall();
   }else if(hit.d<24){
     const f=hit.f;
+    // Pop trapped bubble-prison pet right out!
+    if(f.floatBubble>0){
+      f.floatBubble=0;
+      f.bubblePrison.visible=false;
+      f.boop=.9;
+      fx.spawnBurst(f.rig.root.position,10,'mix');
+      audio.playPop();
+      audio.playGiggle();
+      return;
+    }
     memories.remember(f.species);
     if(partner!==f){
       partner=f;volley.reset();targetReady=false;
     }
-    game=2;gameTime=10;
-    if(time-f.lastTap<2.5){
-      // Twice-tagged pets turn around, come close, then blow bubbles back.
-      f.tease=2.4;
-      audio.react('grumpy');
-    }else audio.react('dance');
+    f.tapCount=(time-f.lastTap<2.6)?f.tapCount+1:1;
     f.lastTap=time;
+    if(f.dizzy>.2 && f.tapCount===1){
+      // Tap a dizzy pet to float it inside a giant soap bubble!
+      f.floatBubble=3.2;
+      f.bubblePrison.visible=true;
+      fx.spawnBurst(f.rig.root.position,6,'star');
+      audio.playBloop(1.25);
+    }else if(f.tapCount>=3){
+      // 3rd tap: PANCAKE SQUISH!
+      f.tapCount=0;
+      f.pancake=1.85;
+      f.dizzy=2.4;
+      f.tease=0;
+      f.lookBack=1.85;
+      fx.spawnRing(new T.Vector3(f.rig.root.position.x,.07,f.rig.root.position.z),0xffd8eb,true);
+      fx.spawnBurst(f.rig.root.position,10,'star');
+      audio.playBloop(.55);
+      audio.playGiggle();
+      audio.react('flustered');
+    }else if(f.tapCount===2){
+      // 2nd tap: turns around, rushes close, blows bubbles & boops the glass!
+      game=2;gameTime=10;
+      f.tease=2.4;
+      f.boop=1.1;
+      audio.react('grumpy');
+      fx.spawnBurst(f.rig.root.position,6,'heart');
+      audio.playGiggle();
+    }else{
+      // 1st tap: if facing forward, bum-boink into a domino tumble roll!
+      const facingAway=Math.abs(((f.heading-Math.PI+Math.PI*3)%(Math.PI*2))-Math.PI)<1.0;
+      if(facingAway && f!==friends[0] && Math.random()<.75){
+        knockPet(f,x<innerWidth*.5?1:-1);
+        audio.playGiggle();
+      }else{
+        game=2;gameTime=10;
+        f.boop=1.1;
+        f.lookBack=2.2;
+        audio.react('dance');
+        fx.spawnBurst(f.rig.root.position,6,'heart');
+        audio.playGiggle();
+      }
+    }
     if(f.lead!==4.9){
       const friend=friends.find(other=>other.lead===4.9);
       if(friend)[friend.lead,f.lead]=[f.lead,friend.lead];
     }
-    f.boop=1.1;
-    fx.spawnBurst(f.rig.root.position,6,'heart');
-    audio.playGiggle();
   }else if(!feed)throwSnack();
 }
 let pointer:number|null=null,x=0,y=0,start=0;
@@ -524,6 +675,16 @@ function frame(now:number){
       audio.playStep();
     }
   }
+  const strideSin=Math.sin(stridePhase);
+  const runMix=(reduced.matches?0:1)*(1-rest)*(height===0&&slide===0?1:0);
+  if(runMix>.2){
+    stridePhase+=speed*dt*2.15;
+    const nextSin=Math.sin(stridePhase);
+    if(prevStrideSin*nextSin<=0 && Math.abs(nextSin)>.001 && !pace.stopped && speed>1.5){
+      audio.playStep();
+    }
+    prevStrideSin=nextSin;
+  }
   const index=Math.floor(s/length);
   const next=Math.floor(index/9);
   if(next!==region){
@@ -542,6 +703,32 @@ function frame(now:number){
     const {rig,lead,shade}=f;
     f.boop=Math.max(0,f.boop-dt);
     f.chew=Math.max(0,f.chew-dt);
+    f.dizzy=Math.max(0,f.dizzy-dt);
+    f.pancake=Math.max(0,f.pancake-dt);
+    f.shove=Math.max(0,f.shove-dt);
+    f.zoomie=Math.max(0,f.zoomie-dt);
+    const prevTumble=f.tumble;
+    f.tumble=Math.max(0,f.tumble-dt);
+    const prevPied=f.pied;
+    f.pied=Math.max(0,f.pied-dt);
+    if(prevPied>0 && f.pied===0){
+      f.pieSplat.visible=false;
+      fx.spawnBurst(rig.root.position,10,'mix');
+      audio.playSneeze();
+    }
+    const prevBubble=f.floatBubble;
+    f.floatBubble=Math.max(0,f.floatBubble-dt);
+    if(prevBubble>0 && f.floatBubble===0){
+      f.bubblePrison.visible=false;
+      fx.spawnBurst(rig.root.position,10,'star');
+      audio.playPop();
+      audio.playGiggle();
+    }
+    if(f.pancake===0 && f.tumble===0 && prevTumble>0){
+      fx.spawnBurst(rig.root.position,5,'star');
+    }
+    const prevLookBack=f.lookBack;
+    f.lookBack=Math.max(0,f.lookBack-dt);
     const rank=Math.round((lead-4.9)/3.2);
     const gather=3.25+rank*1.38;
     f.tease=Math.max(0,f.tease-dt);
@@ -551,9 +738,22 @@ function frame(now:number){
     const squash=race?.it?.33*cue.wind+.24*brake:0;
     const leap=race&&!race.it?cue.hop:0;
     const catching=game===2 && f===partner;
-    const formation=catching?4.65:race?race.distance:lead+(gather-lead)*rest;
+    // Periodic playful look-back tease while running forward!
+    if(!catching && !race && !f.tease && !f.tumble && !f.pancake && !f.floatBubble && !f.zoomie && !f.pied && rest<.5){
+      f.lookBackTimer-=dt;
+      if(f.lookBackTimer<=0){
+        f.lookBack=2.1+Math.random()*1.1;
+        f.lookBackTimer=5.5+Math.random()*5.8;
+      }
+    }
+    if(f.lookBack<1.1 && prevLookBack>=1.1){
+      for(const d of [-.45,.45])fx.spawnBubble(rig.root.position.x+d,rig.root.position.y+.45,rig.root.position.z+.55,.24);
+      audio.playGiggle();
+    }
+    const zoomBoost=f.zoomie>0?Math.sin(Math.PI*Math.min(1,f.zoomie/2.5))*7.2:0;
+    const formation=(catching?4.65:race?race.distance:lead+(gather-lead)*rest)+zoomBoost;
     const target=formation+(2.15-formation)*peek;
-    f.distance+=(target-f.distance)*(1-Math.exp(-(race?9:2.3)*dt));
+    f.distance+=(target-f.distance)*(1-Math.exp(-(race||f.zoomie>0?9:2.3)*dt));
     const gap=f.distance+(race?.09:.69)*Math.sin(time*1.2+i)+Math.sin(f.boop*2.85)*2.2;
     const at=s+gap;
     const parade=game===3;
@@ -563,8 +763,24 @@ function frame(now:number){
     const waiting=game===2 && !catching && rank<2;
     const position=catching ? .38*Math.sin(time)+offset*.72 : waiting ? (i%2?1.65:-1.65) : race ? race.side+offset*.62 : normalSide;
     const aim=position*(1-peek)+offset*peek;
-    f.side+=(aim-f.side)*(1-Math.exp(-7*dt));
+    if(f.tumble>0)f.side=T.MathUtils.clamp(f.side+f.tumbleDir*2.5*dt,-2.6,2.6);
+    else if(f.shove>0)f.side=T.MathUtils.clamp(f.side+f.shoveDir*3.2*dt,-2.6,2.6);
+    else f.side+=(aim-f.side)*(1-Math.exp(-7*dt));
     const side=f.side;
+    // Domino collision check while tumbling!
+    if(f.tumble>0){
+      for(let j=0;j<friends.length;j++){
+        if(j===i)continue;
+        const other=friends[j];
+        if(other.tumble===0 && other.floatBubble===0 && Math.abs(other.distance-f.distance)<1.25 && Math.abs(other.side-f.side)<1.25){
+          knockPet(other,f.tumbleDir);
+        }
+      }
+    }
+    // Player lane-weave bump nudges close pets tumbling sideways!
+    if(!reduced.matches && height<.5 && Math.abs(offset-lane*laneWidth)>.22 && f.distance<3.7 && Math.abs(side-offset)<1.05 && f.tumble===0 && f.floatBubble===0 && !f.tease){
+      knockPet(f,side>=offset?1:-1);
+    }
     // A partial bloom shows how many catches this pet has made.
     const earned=memories.flowers.has(f.species);
     f.flower.visible=earned || (catching && volley.hits>0);
@@ -578,42 +794,82 @@ function frame(now:number){
     const over=toy.kind!=='fruit' && Math.abs(toy.lane*laneWidth-side)<1.1
       ? 1-T.MathUtils.smoothstep(clearance,0,2.3) : 0;
     const size=.635+.012*i;
-    const lift=leap*1.18-size*squash*.8+over*(toy.kind==='spring'?1:1.75)+(parade?.56:.31-.19*rest)*hop+1.5*Math.sin(f.boop*2.85);
-    const piggyback=i===1 && parade && !reduced.matches && !f.tease && !f.boop && !friends[0].tease;
-    if(piggyback){
-      const lp=friends[0].rig.root.position;
+    const bubbleLift=f.floatBubble>0?1.35+Math.sin(time*2.6+i)*.32:0;
+    const tumbleLift=f.tumble>0?Math.sin(Math.PI*f.tumble/1.2)*.9:0;
+    const zoomCrouch=f.zoomie>0?.18:0;
+    const lift=leap*1.18-size*squash*.8+over*(toy.kind==='spring'?1:1.75)+(parade?.56:.31-.19*rest)*hop+1.5*Math.sin(f.boop*2.85)+bubbleLift+tumbleLift-zoomCrouch;
+    const stackOk=(i===1||i===2) && parade && !paradeToppled && !reduced.matches && !f.tease && !f.boop && !f.tumble && !f.pancake && !f.floatBubble && !friends[i-1].tease && !friends[i-1].tumble;
+    if(stackOk){
+      const lp=friends[i-1].rig.root.position;
       rig.root.position.set(lp.x,lp.y+.82,lp.z);
     }else{
-      rig.root.position.set(px,ground+size*.92+lift,-gap);
+      rig.root.position.set(px,ground+size*(f.pancake>0?.22:.92)+lift,-gap);
     }
-    rig.root.scale.set(size*(1+squash*.64),size*(.92+.11*hop+.07*beat.beatPulse-squash+.13*leap),size);
+    if(f.zoomie>0 && Math.random()<.28){
+      fx.spawnRing(new T.Vector3(px,ground+.14,-gap+.5),0xffffff,false);
+    }
+    if(f.pancake>0){
+      const wob=Math.sin(time*18+i)*.1;
+      rig.root.scale.set(size*(1.85+wob),size*.22,size*(1.75-wob));
+    }else if(f.zoomie>0){
+      rig.root.scale.set(size*1.18,size*.76,size*1.32);
+    }else{
+      rig.root.scale.set(size*(1+squash*.64),size*(.92+.11*hop+.07*beat.beatPulse-squash+.13*leap),size);
+    }
     if(race?.it&&cue.phase>=2.94&&cue.phase-dt<2.94){
       fx.spawnRing(new T.Vector3(px,ground+.06,-gap),0xfff0ba,true);
       fx.spawnBurst(rig.root.position,5,'star');
       audio.playBoing();
     }
-    const heading=Math.atan2(offset-px,gap)+.2*Math.sin(time*3+i)+(race?.lean||0);
-    rig.root.rotation.y+=(heading-rig.root.rotation.y)*(1-Math.exp(-8*dt));
+    // Run FORWARD (Math.PI, cute back/tail visible!) unless teasing, catching, parked, or bonked!
+    const facePlayer=catching || rest>.65 || f.tease>0 || f.lookBack>0 || f.pied>0 || f.pancake>0 || (race?.it && brake>.22);
+    const targetHeading=facePlayer
+      ? Math.atan2(offset-px,gap)+.2*Math.sin(time*3+i)+(race?.lean||0)
+      : Math.PI+.18*Math.sin(time*2.6+i)+(race?.lean||0);
+    f.heading=lerpAngle(f.heading,targetHeading,1-Math.exp(-8*dt));
+    rig.root.rotation.y=f.heading+(f.boop>.3?Math.sin(f.boop*12)*.4:0);
     if(f.tease<1.05 && f.tease+dt>=1.05){
       for(const dir of [-1,0,1])fx.spawnBubble(px+dir*.53,ground+1.1,-gap+.75,.27);
       fx.spawnBurst(rig.root.position,4,'heart');
       audio.playGiggle();
       smudgeTime=1.65;
     }
-    rig.root.rotation.z=piggyback
-      ? -friends[0].rig.root.rotation.z*1.2+.12*Math.sin(time*6.2)
-      : (race?.lean||0)+.13*Math.sin(time*5.2+i)+f.boop*5.71;
-    rig.ears.forEach((ear,j)=>ear.rotation.z=(j?1:-1)*(.18+.18*hop+.72*brake));
-    rig.wings.forEach((w,j)=>w.rotation.z=(j?1:-1)*(.1+.45*hop));
-    if(rig.tail)rig.tail.rotation.y=.65*Math.sin(time*7+i);
-    rig.tentacles.forEach((t,j)=>t.rotation.x=Math.sin(time*6+j)*.36);
+    if(f.tumble>0){
+      rig.root.rotation.x+=dt*10.5;
+      rig.root.rotation.z=f.tumbleDir*Math.sin(time*14)*.45;
+    }else{
+      rig.root.rotation.x=f.zoomie>0?.34:f.lookBack>0?.12*Math.sin(time*10):0;
+      rig.root.rotation.z=stackOk
+        ? -friends[i-1].rig.root.rotation.z*1.22+.14*Math.sin(time*6.2+i)
+        : f.pied>0 ? Math.sin(time*18+i)*.28
+        : f.lookBack>0 ? Math.sin(time*12+i)*.26
+        : f.floatBubble>0 ? Math.sin(time*5+i)*.35
+        : (race?.lean||0)+.13*Math.sin(time*5.2+i)+f.boop*5.71;
+    }
+    rig.ears.forEach((ear,j)=>ear.rotation.z=(j?1:-1)*(.18+.18*hop+.72*brake+(f.zoomie>0?.55:0)+(f.floatBubble>0?.45*Math.sin(time*12):0)));
+    rig.wings.forEach((w,j)=>w.rotation.z=(j?1:-1)*(.1+.45*hop+(f.floatBubble>0?.65*Math.sin(time*15):0)));
+    if(rig.tail)rig.tail.rotation.y=(f.lookBack>0?1.1:.72)*Math.sin(time*(f.lookBack>0?13:7)+i);
+    rig.tentacles.forEach((t,j)=>t.rotation.x=Math.sin(time*(f.floatBubble>0?14:6)+j)*.42);
     rig.gills.forEach((g,j)=>g.rotation.y=Math.sin(time*7+j)*.24);
-    setPetMood3D(rig,f.chew?'chomp':f.boop||brake>.22?'boop':joy||parade||f.tease||leap>.1?'happy':'chill',(time+i)%3.8<.11,f.species==='duck');
-    shade.visible=!piggyback;
-    const shScale=Math.max(.42,1-Math.max(0,lift)*.24);
+    rig.dizzyRing.visible=f.dizzy>0 || f.pancake>0 || f.tumble>0 || f.pied>0;
+    if(rig.dizzyRing.visible)rig.dizzyRing.rotation.y+=dt*5.5;
+    if(f.pieSplat.visible){
+      f.pieSplat.rotation.z=Math.sin(time*10+i)*.08;
+    }
+    if(f.bubblePrison.visible){
+      f.bubblePrison.scale.setScalar(1+.04*Math.sin(time*6+i));
+    }
+    setPetMood3D(
+      rig,
+      f.chew?'chomp':f.boop||f.tumble||f.pancake||f.shove||f.pied||brake>.22?'boop':joy||parade||f.tease||f.lookBack||leap>.1?'happy':'chill',
+      (time+i)%3.8<.11,
+      f.species==='duck'
+    );
+    shade.visible=!stackOk && f.floatBubble===0;
+    const shScale=f.pancake>0?1.65:Math.max(.42,1-Math.max(0,lift)*.24);
     shade.position.set(px,ground+.05,-gap);
     shade.scale.set(size*shScale,size*.68*shScale,1);
-    (shade.material as T.MeshBasicMaterial).opacity=.22*shScale;
+    (shade.material as T.MeshBasicMaterial).opacity=(f.pancake>0?.28:.22)*shScale;
   });
   if(smudgeTime>0){
     smudgeTime=Math.max(0,smudgeTime-dt);
@@ -624,16 +880,37 @@ function frame(now:number){
     smudge.style.opacity='0';
   }
   crouch+=((slide>0?.93:0)-crouch)*(1-Math.exp(-17*dt));
-  const bob=reduced.matches?0:Math.sin(s*2.1)*.042*(1-rest)*(height===0&&slide===0?1:0);
-  camera.position.set(offset,1.83+height-crouch+bob,0);
-  camera.lookAt(route.x(s+8)-route.x(s)+offset*.62,route.y(s+8)-route.y(s)+.39+height*.72,-8);
+  const bobY=Math.abs(Math.sin(stridePhase))*.088*runMix;
+  const swayX=strideSin*.058*runMix;
+  camera.position.set(offset+swayX,1.83+height-crouch+bobY,0);
+  camera.lookAt(route.x(s+8)-route.x(s)+offset*.62+swayX*.4,route.y(s+8)-route.y(s)+.39+height*.72+bobY*.3,-8);
   if(!reduced.matches){
+    const targetRoll=T.MathUtils.clamp((offset-lane*laneWidth)*.055+strideSin*.016*runMix,-.09,.09);
+    laneRoll+=(targetRoll-laneRoll)*(1-Math.exp(-10*dt));
+    camera.rotateZ(laneRoll);
     const targetFov=baseFov+Math.max(0,(speed-4.8)*1.5)+(height>.2?height*1.6:0);
     if(Math.abs(targetFov-camera.fov)>.04){
       camera.fov+=(targetFov-camera.fov)*(1-Math.exp(-6*dt));
       camera.updateProjectionMatrix();
     }
   }
+  // Animate cute first-person jelly paws synced with running stride + taps/jumps/slides!
+  pawL=Math.max(0,pawL-dt*3.8);
+  pawR=Math.max(0,pawR-dt*3.8);
+  const jumpLift=Math.min(.14,height*.08);
+  const parkDrop=rest*.18+(slide>0?.08:0);
+  const pLSin=Math.sin(stridePhase)*runMix;
+  const pRSin=-pLSin;
+  const reachL=Math.sin(pawL*Math.PI);
+  const reachR=Math.sin(pawR*Math.PI);
+  const pawHalfH=.64*Math.tan(camera.fov*Math.PI/360);
+  const pawX=Math.min(.38,Math.max(.145,pawHalfH*camera.aspect*.66));
+  const pawY=-pawHalfH*.88;
+  paws.left.position.set(-pawX+reachL*(pawX*.48),pawY+Math.abs(pLSin)*.06+jumpLift-parkDrop+reachL*.22,-.64-pLSin*.09-reachL*.22);
+  paws.right.position.set(pawX-reachR*(pawX*.48),pawY+Math.abs(pRSin)*.06+jumpLift-parkDrop+reachR*.22,-.64-pRSin*.09-reachR*.22);
+  paws.left.rotation.set(.28+pLSin*.35+reachL*.8,.24-reachL*.4,-.18-pLSin*.15);
+  paws.right.rotation.set(.28+pRSin*.35+reachR*.8,-.24+reachR*.4,.18+pRSin*.15);
+  paws.group.visible=!reduced.matches || pawL>0 || pawR>0;
   activities(dt);
   // Keep the existing particle simulation at its intended pace on 60/90/120Hz phones.
   elapsed+=dt;
